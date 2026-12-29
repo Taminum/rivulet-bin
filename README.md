@@ -107,18 +107,18 @@ PostgreSQL:
 # libpq tools (pg_dump, pg_restore, psql) need postgresql://
 PG_URL="${DATABASE_URL/postgresql+psycopg:/postgresql:}"
 
-# backup (custom format)
-pg_dump --format=custom --no-owner --no-privileges --file=rivulet-backup.dump "$PG_URL"
+# backup (custom format); move the temporary file only after a successful dump
+pg_dump --format=custom --no-owner --no-privileges --file=rivulet-backup.dump.tmp "$PG_URL" && mv rivulet-backup.dump.tmp rivulet-backup.dump
 
 # restore into an empty database (use your own host/port/credentials)
 createdb -h localhost -p 5432 -U postgres rivulet_restore
 pg_restore --no-owner --no-privileges --dbname=postgresql://postgres:postgres@localhost:5432/rivulet_restore rivulet-backup.dump
 ```
 
-When running the stack with Docker Compose, you can run `pg_dump` inside the database container instead:
+When running the stack with Docker Compose, run `pg_dump` inside the database container so the container's own `POSTGRES_USER`/`POSTGRES_DB` environment is used:
 
 ```bash
-docker compose exec -T db pg_dump -U "${POSTGRES_USER:-postgres}" -d rivulet --format=custom --no-owner --no-privileges > rivulet-backup.dump
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner --no-privileges' > rivulet-backup.dump.tmp && mv rivulet-backup.dump.tmp rivulet-backup.dump
 ```
 
 To overwrite an existing database instead, use `pg_restore --clean --if-exists --no-owner --no-privileges --dbname=... rivulet-backup.dump`.
