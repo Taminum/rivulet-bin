@@ -85,14 +85,26 @@ def _create_minimal_legacy_schema(engine) -> None:
     with engine.begin() as connection:
         connection.execute(
             sa.text(
-                "INSERT INTO users (id, username, password_hash) VALUES (1, 'legacy', 'hash')"
-            )
+                "INSERT INTO users (id, username, password_hash) VALUES (:id, :username, :password_hash)"
+            ),
+            {"id": 1, "username": "legacy", "password_hash": "hash"},
         )
         connection.execute(
             sa.text(
                 "INSERT INTO pastes (id, slug, title, content, syntax, view_mode, is_url, edit_key, view_count) "
-                "VALUES (1, 'legacy-slug', 'Legacy title', 'legacy secret', 'text', 'code', 0, 'legacy-key', 0)"
-            )
+                "VALUES (:id, :slug, :title, :content, :syntax, :view_mode, :is_url, :edit_key, :view_count)"
+            ),
+            {
+                "id": 1,
+                "slug": "legacy-slug",
+                "title": "Legacy title",
+                "content": "legacy secret",
+                "syntax": "text",
+                "view_mode": "code",
+                "is_url": False,
+                "edit_key": "legacy-key",
+                "view_count": 0,
+            },
         )
 
 
