@@ -241,6 +241,54 @@ def test_anonymous_private_paste_creator_gets_keyed_links(client):
     assert client.get(f"/success/{slug}").status_code == 403
     assert client.get(f"/raw/{slug}").status_code == 403
 
+    home = client.get("/")
+    assert f'href="/{slug}?key={key}"' in home.text
+    edit_page = client.get(f"/edit/{slug}", params={"key": key})
+    assert f'href="/{slug}?key={key}"' in edit_page.text
+    revisions_page = client.get(f"/revisions/{slug}", params={"key": key})
+    assert f'href="/{slug}?key={key}"' in revisions_page.text
+    snapshot = client.get(f"/revisions/{slug}/1", params={"key": key})
+    assert f'href="/{slug}?key={key}"' in snapshot.text
+    compare = client.get(f"/revisions/{slug}/1/compare", params={"key": key})
+    assert f'href="/{slug}?key={key}"' in compare.text
+
+
+def test_key_authorized_checklist_toggle_accepts_edit_key(client, clients):
+    owner = clients("alice")
+    marker = "key-toggle-task-marker-f2a3"
+    slug = _publish(
+        owner,
+        content=f"- [ ] {marker}",
+        title="Key Toggle Checklist",
+        visibility="private",
+        syntax="markdown",
+        mode="markdown",
+    )
+    row = get_paste_row(slug)
+    key = row.edit_key
+
+    anon_csrf = csrf_for(client, "/")
+    denied = client.post(
+        f"/toggle/{slug}",
+        data={"task_index": 0, "csrf_token": anon_csrf},
+        follow_redirects=False,
+    )
+    assert denied.status_code == 403
+    assert marker in get_paste_row(slug).content
+
+    view = client.get(f"/{slug}", params={"key": key})
+    assert view.status_code == 200
+    assert f'data-edit-key="{key}"' in view.text
+
+    allowed = client.post(
+        f"/toggle/{slug}",
+        data={"task_index": 0, "key": key, "csrf_token": anon_csrf},
+        follow_redirects=False,
+    )
+    assert allowed.status_code == 200
+    assert allowed.json() == {"checked": True}
+    assert f"- [x] {marker}" in get_paste_row(slug).content
+
 
 def test_private_encrypted_paste_requires_access(client, clients):
     owner = clients("alice")
@@ -712,6 +760,7 @@ def test_history_cookie_hides_expired_and_inaccessible_private_pastes(client, cl
     )
     bob_home_with_key = bob.get("/")
     assert "History Private" in bob_home_with_key.text
+    assert f'href="/{private_slug}?key={private_row.edit_key}"' in bob_home_with_key.text
 
     bob.cookies.set(
         "rivulet_history",

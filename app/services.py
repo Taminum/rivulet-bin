@@ -2356,6 +2356,17 @@ def _edit_url(request: Request, paste: Paste, current_user: User | None, key: st
         return f"{url}?{urlencode({'key': key})}"
     return url
 
+def _paste_view_url(
+    request: Request,
+    paste: Paste,
+    current_user: User | None,
+    key: str | None = None,
+) -> str:
+    url = request.url_for("view_paste", slug=paste.slug).path
+    if key and has_valid_edit_key(paste, key) and not _can_user_edit_paste(paste, current_user):
+        return f"{url}?key={key}"
+    return url
+
 def _history_items(
     request: Request,
     session: Session,
@@ -2384,12 +2395,14 @@ def _history_items(
         edit_path = request.url_for("edit_paste_form", slug=paste.slug).path
         edit_url = _public_url(request, settings, edit_path)
         edit_url = f"{edit_url}?{urlencode({'key': entry['key']})}"
-        public_url = _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path)
+        view_url = _paste_view_url(request, paste, current_user, entry["key"])
+        public_url = _public_url(request, settings, view_url)
         items.append(
             {
                 "paste": paste,
                 "edit_url": edit_url,
                 "public_url": public_url,
+                "view_url": view_url,
                 "is_active": paste.slug == current_slug,
             }
         )
@@ -2748,6 +2761,7 @@ def _edit_with_error(
             paste=paste,
             key=key,
             changes_url=_changes_url(request, paste, current_user, key),
+            view_url=_paste_view_url(request, paste, current_user, key),
             collaboration_joined=False,
             syntax_management=_syntax_management(requested_syntax or syntax),
             form_values={

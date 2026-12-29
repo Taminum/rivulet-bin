@@ -10,7 +10,7 @@
         <div class="history-list">
             {% for item in history_items %}
             <article class="history-item {% if item.is_active %}active{% endif %}">
-                <a class="history-main" href="/{{ item.paste.slug }}" data-history-close>
+                <a class="history-main" href="{{ item.view_url }}" data-history-close>
                     <strong>{{ item.paste.title or item.paste.slug }}</strong>
                     <span>{{ item.paste.slug }}</span>
                 </a>

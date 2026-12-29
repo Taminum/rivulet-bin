@@ -1466,6 +1466,9 @@ document.addEventListener("change", (event) => {
   const body = new FormData();
   body.set("task_index", checkbox.dataset.taskIndex);
   body.set("csrf_token", csrfToken);
+  if (container.dataset.editKey) {
+    body.set("key", container.dataset.editKey);
+  }
   fetch(toggleUrl, { method: "POST", body })
     .then((response) => {
       if (!response.ok) throw new Error("toggle failed");

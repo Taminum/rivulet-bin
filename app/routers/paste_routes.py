@@ -85,6 +85,7 @@ from app.services import (
     _normalize_url_scheme,
     _paste_backlinks,
     _paste_tags,
+    _paste_view_url,
     _profile_user_label,
     _public_url,
     _record_revision,
@@ -422,6 +423,7 @@ def edit_paste_form(
             paste=paste,
             key=form_key,
             changes_url=_changes_url(request, paste, current_user, key),
+            view_url=_paste_view_url(request, paste, current_user, key),
             collaboration_joined=collaboration_joined,
             syntax_management="manual",
             form_values={
@@ -702,7 +704,7 @@ def revisions_page(
             revision_entries=revision_entries,
             revision_count=len(revisions),
             current_edit_url=_edit_url(request, paste, current_user, key),
-            current_view_url=request.url_for("view_paste", slug=paste.slug).path,
+            current_view_url=_paste_view_url(request, paste, current_user, key),
             creator_label=_profile_user_label(paste.creator),
         ),
     )
@@ -738,7 +740,7 @@ def revision_compare(
             revision=revision,
             current_panel=current_panel,
             revision_panel=revision_panel,
-            current_view_url=request.url_for("view_paste", slug=paste.slug).path,
+            current_view_url=_paste_view_url(request, paste, current_user, key),
             current_edit_url=_edit_url(request, paste, current_user, key),
             revisions_url=_changes_url(request, paste, current_user, key),
             snapshot_url=_revision_snapshot_url(request, paste, revision.revision_number, current_user, key),
@@ -782,7 +784,7 @@ def revision_view(
             resolved_view_syntax=revision_view_data["resolved_view_syntax"],
             line_count=revision_view_data["line_count"],
             content_length=revision_view_data["content_length"],
-            current_view_url=request.url_for("view_paste", slug=paste.slug).path,
+            current_view_url=_paste_view_url(request, paste, current_user, key),
             current_edit_url=_edit_url(request, paste, current_user, key),
             revisions_url=_changes_url(request, paste, current_user, key),
             revision_editor_label=_profile_user_label(revision.editor),
@@ -862,6 +864,7 @@ def toggle_task(
     slug: str,
     request: Request,
     task_index: int = Form(...),
+    key: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -869,12 +872,13 @@ def toggle_task(
     _assert_csrf(request, csrf_token)
     paste = _get_paste_or_404(session, slug)
     current_user = _current_user(request, session, settings)
+    toggle_key = key or None
 
     if is_paste_expired(paste):
         _delete_paste_with_links(session, paste)
         raise HTTPException(status_code=404, detail="Paste not found")
-    access = get_paste_access(paste, current_user)
-    if not access.can_read or not can_edit_paste(paste, current_user):
+    access = get_paste_access(paste, current_user, toggle_key)
+    if not access.can_read or not can_edit_paste(paste, current_user, toggle_key):
         raise HTTPException(status_code=403, detail="Not allowed to edit this paste")
     if paste.is_encrypted or paste.view_mode != "markdown":
         raise HTTPException(status_code=400, detail="This paste has no task list")
@@ -924,6 +928,11 @@ def view_paste(
     can_edit = can_edit_paste(paste, current_user, key)
     edit_url = _edit_url(request, paste, current_user, key)
     changes_url = _changes_url(request, paste, current_user, key)
+    toggle_key = (
+        key
+        if key and has_valid_edit_key(paste, key) and not _can_user_edit_paste(paste, current_user)
+        else None
+    )
 
     if paste.is_encrypted:
         return templates.TemplateResponse(
@@ -946,6 +955,7 @@ def view_paste(
                 edit_url=edit_url,
                 raw_url=raw_url,
                 pdf_url=pdf_url,
+                edit_key=toggle_key,
                 visibility_value=visibility_value,
                 expiry_text=_expiry_status_text(paste, current_language),
                 backlinks=[],
@@ -980,6 +990,7 @@ def view_paste(
             edit_url=edit_url,
             raw_url=raw_url,
             pdf_url=pdf_url,
+            edit_key=toggle_key,
             visibility_value=visibility_value,
             expiry_text=_expiry_status_text(paste, current_language),
             backlinks=_paste_backlinks(session, paste, current_user, key),
