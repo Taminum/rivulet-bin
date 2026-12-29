@@ -105,6 +105,35 @@ deletion from the account page is unchanged.
 - Active sessions become invalid because the user row no longer exists; the
   current browser's auth and history cookies are cleared.
 
+## One-time and view-limited reveals
+
+- For pastes with `expire_after_views` (one-time and limited views) `GET /{slug}`
+  renders a confirmation page ("Open material") without the title, content,
+  URL or metadata. HEAD, prefetch and messenger link previews therefore never
+  consume a view or receive the content; the response is `no-store` and
+  `noindex, nofollow`.
+- `POST /open/{slug}` (CSRF-protected) consumes one view with a single
+  conditional `UPDATE pastes SET view_count = view_count + 1, last_viewed_at = ...
+  WHERE id = ? AND (expire_at IS NULL OR expire_at > now) AND
+  (expire_after_views IS NULL OR view_count < expire_after_views)` and checks
+  the affected row count. On SQLite and PostgreSQL exactly one concurrent
+  reader wins a one-time paste; the rest get 410 Gone.
+- The winner receives a short-lived (180 s) signed reveal cookie
+  `rivulet_reveal_<paste_id>` (HMAC-SHA256 with `SECRET_SALT`, `HttpOnly`,
+  `SameSite=Lax`, `Secure` on HTTPS). During that reading session `GET /{slug}`,
+  `/raw/{slug}` and `/raw/{slug}/pdf` work without consuming another view.
+  Before opening, `/raw` and `/raw/{slug}/pdf` for view-limited pastes return
+  403; after the grant expires another browser gets 410/404. Unlimited pastes
+  keep the direct view and raw/PDF behavior without a confirmation step.
+- Burned view-limited rows are kept for the grant lifetime so the winner can
+  still use raw/PDF, then removed by the next lazy cleanup or purge pass.
+- Dynamic responses are sent with `Cache-Control: no-store`; the service worker
+  only caches `/static/` assets and never HTML/raw/account/edit pages.
+- Custom slug conflicts on publish/edit are reported as a 400 page preserving
+  the form input instead of an unhandled `IntegrityError`; concurrent edits and
+  checklist toggles retry on unique-revision conflicts so revision numbers stay
+  distinct and every change (including toggles) is recorded.
+
 ## Rate limits and brute-force protection
 
 Rate limiting is in-memory per process. Run **one Uvicorn worker** (the default

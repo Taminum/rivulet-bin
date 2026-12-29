@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block head_meta %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+
+{% block content %}
+<section class="surface surface-narrow">
+    <p class="eyebrow">{{ t("reveal.eyebrow") }}</p>
+    <h1>{{ t("reveal.title") }}</h1>
+    <p class="mini-note">
+        {% if remaining_views <= 1 %}
+        {{ t("reveal.message_burn") }}
+        {% else %}
+        {{ t("reveal.message_views", count=remaining_views) }}
+        {% endif %}
+    </p>
+    <form method="post" action="/open/{{ slug }}" class="form-actions">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        {% if view_key %}<input type="hidden" name="key" value="{{ view_key }}">{% endif %}
+        <button type="submit" class="button primary">{{ t("reveal.open_button") }}</button>
+        <a class="button secondary" href="/">{{ t("home.title") }}</a>
+    </form>
+</section>
+{% endblock %}

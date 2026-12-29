@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ title }} | {{ site_name }}</title>
     <meta name="description" content="{{ tagline }}">
+    {% block head_meta %}{% endblock %}
     <link rel="icon" type="image/svg+xml" href="/static/brand-owl.svg">
     <link rel="manifest" href="/static/manifest.json">
     <meta name="theme-color" content="#08090a">

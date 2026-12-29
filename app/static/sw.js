@@ -1,4 +1,4 @@
-const CACHE_NAME = "rivulet-static-v2";
+const CACHE_NAME = "rivulet-static-v3";
 const PRECACHE_URLS = [
   "/static/styles.css",
   "/static/app.js",
@@ -46,16 +46,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Network-first for pages, falling back to cache when offline.
-  event.respondWith(
-    fetch(event.request)
-      .then((response) => {
-        if (response.ok) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-        }
-        return response;
-      })
-      .catch(() => caches.match(event.request)),
-  );
+  // Pages and sensitive responses are network-only: private, edit, burn,
+  // and account content must never persist in the service-worker cache.
 });
