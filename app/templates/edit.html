@@ -65,6 +65,9 @@
     {% if collaboration_joined %}
     <div class="message success">{{ t("edit.shared_notice") }}</div>
     {% endif %}
+    {% if unsafe_link_warning %}
+    <div class="message error">{{ t("error.unsafe_link") }}</div>
+    {% endif %}
     {% if error %}
     <div class="message error">{{ error }}</div>
     {% endif %}

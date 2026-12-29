@@ -291,7 +291,12 @@
                     <div class="account-card-body">
                         <div class="account-link-compact-main">
                             <strong>{{ item.paste.title or item.paste.slug }}</strong>
-                            <a class="account-link-compact-target" href="{{ item.preview_text }}" target="_blank" rel="noreferrer">{{ item.preview_text }}</a>
+                            {% if item.preview_url %}
+                            <a class="account-link-compact-target" href="{{ item.preview_url }}" target="_blank" rel="noreferrer">{{ item.preview_text }}</a>
+                            {% else %}
+                            <span class="account-link-compact-target">{{ item.preview_text }}</span>
+                            <span class="mini-note">{{ t("error.unsafe_link_short") }}</span>
+                            {% endif %}
                             <span class="account-link-compact-slug">/{{ item.paste.slug }}</span>
                         </div>
                         <div class="account-actions account-actions-link-compact">
@@ -390,15 +395,20 @@
             <div class="account-list">
                 {% for item in bookmark_items %}
                 <article class="account-card" data-preview-kind="link">
-                    <a class="account-preview" href="{{ item.bookmark.url }}" target="_blank" rel="noreferrer">
+                    {% if item.safe_url %}
+                    <a class="account-preview" href="{{ item.safe_url }}" target="_blank" rel="noreferrer">
+                    {% else %}
+                    <div class="account-preview">
+                    {% endif %}
                         <div class="account-preview-topline">
                             <span class="account-preview-pill">{{ t("account.bookmark") }}</span>
+                            {% if not item.safe_url %}<span class="account-preview-pill">{{ t("error.unsafe_link_short") }}</span>{% endif %}
                         </div>
                         <div class="account-preview-body account-preview-body-link">
                             <span class="account-preview-link-label">{{ item.host }}</span>
                             <strong class="account-preview-link">{{ item.preview_text }}</strong>
                         </div>
-                    </a>
+                    {% if item.safe_url %}</a>{% else %}</div>{% endif %}
                     <div class="account-card-body">
                         <div class="account-main">
                             <strong>{{ item.display_title }}</strong>
@@ -523,7 +533,7 @@
             </label>
             <label class="auth-field">
                 <span>URL</span>
-                <input type="url" name="url" maxlength="2048" placeholder="https://example.com" value="{{ bookmark_form_values.url }}" required data-bookmark-input="url">
+                <input type="text" inputmode="url" name="url" maxlength="2048" placeholder="https://example.com" value="{{ bookmark_form_values.url }}" required data-bookmark-input="url">
             </label>
             <label class="auth-field">
                 <span>Description</span>

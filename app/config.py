@@ -43,6 +43,7 @@ class Settings:
     environment: str = "development"
     enable_api_docs: bool = True
     public_base_url: str | None = None
+    enable_title_fetch: bool = True
 
 
 PUBLIC_BASE_URL_HELP = "Set PUBLIC_BASE_URL to an absolute http(s) URL, e.g. https://rivulet.example.com"
@@ -70,7 +71,7 @@ def _normalize_public_base_url(value: str | None) -> str | None:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def _parse_bool_env(value: str | None) -> bool | None:
+def _parse_bool_env(value: str | None, name: str = "ENABLE_API_DOCS") -> bool | None:
     if value is None:
         return None
     normalized = value.strip().lower()
@@ -80,7 +81,7 @@ def _parse_bool_env(value: str | None) -> bool | None:
         return True
     if normalized in {"0", "false", "no", "off"}:
         return False
-    raise RuntimeError("ENABLE_API_DOCS must be a boolean value (1/0, true/false).")
+    raise RuntimeError(f"{name} must be a boolean value (1/0, true/false).")
 
 
 @lru_cache(maxsize=1)
@@ -97,6 +98,7 @@ def get_settings() -> Settings:
             "logout",
             "open",
             "openapi.json",
+            "preview",
             "publish",
             "raw",
             "redoc",
@@ -125,8 +127,10 @@ def get_settings() -> Settings:
             raise RuntimeError(f"SECRET_SALT must be set to a unique random value. {SECRET_SALT_HELP}")
         secret_salt = raw_secret_salt
 
-    enable_docs_override = _parse_bool_env(os.getenv("ENABLE_API_DOCS"))
+    enable_docs_override = _parse_bool_env(os.getenv("ENABLE_API_DOCS"), "ENABLE_API_DOCS")
     enable_api_docs = (environment != "production") if enable_docs_override is None else enable_docs_override
+    enable_title_fetch_override = _parse_bool_env(os.getenv("ENABLE_TITLE_FETCH"), "ENABLE_TITLE_FETCH")
+    enable_title_fetch = True if enable_title_fetch_override is None else enable_title_fetch_override
     public_base_url = _normalize_public_base_url(os.getenv("PUBLIC_BASE_URL"))
 
     return Settings(
@@ -142,4 +146,5 @@ def get_settings() -> Settings:
         environment=environment,
         enable_api_docs=enable_api_docs,
         public_base_url=public_base_url,
+        enable_title_fetch=enable_title_fetch,
     )

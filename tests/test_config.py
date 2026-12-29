@@ -58,3 +58,23 @@ def test_accepts_custom_salt(settings_env):
     settings_env.setenv("SECRET_SALT", "a-unique-random-value-for-tests-123456")
     get_settings.cache_clear()
     assert get_settings().secret_salt == "a-unique-random-value-for-tests-123456"
+
+
+def test_enable_title_fetch_flag(settings_env):
+    settings_env.setenv("SECRET_SALT", "a-unique-random-value-for-tests-123456")
+    settings_env.delenv("ENABLE_TITLE_FETCH", raising=False)
+    get_settings.cache_clear()
+    assert get_settings().enable_title_fetch is True
+
+    settings_env.setenv("ENABLE_TITLE_FETCH", "0")
+    get_settings.cache_clear()
+    assert get_settings().enable_title_fetch is False
+
+    settings_env.setenv("ENABLE_TITLE_FETCH", "yes")
+    get_settings.cache_clear()
+    assert get_settings().enable_title_fetch is True
+
+    settings_env.setenv("ENABLE_TITLE_FETCH", "not-a-bool")
+    get_settings.cache_clear()
+    with pytest.raises(RuntimeError, match="ENABLE_TITLE_FETCH"):
+        get_settings()

@@ -36,8 +36,10 @@ from app.rendering import (
     decide_view_mode,
     generate_edit_key,
     normalize_slug,
+    render_markdown,
     toggle_task_item,
 )
+from app.urls import normalize_external_url
 from app.validation import validate_content
 from datetime import (
     datetime,
@@ -94,7 +96,6 @@ from app.services import (
     _maybe_attach_collaborator,
     _no_access_response,
     _normalize_tags,
-    _normalize_url_scheme,
     _paste_backlinks,
     _paste_tags,
     _paste_view_url,
@@ -144,6 +145,28 @@ def _private_link_key(paste: Paste, current_user, key: str | None) -> str | None
 
 def _append_key(url: str, key: str | None) -> str:
     return f"{url}?{urlencode({'key': key})}" if key else url
+
+
+@router.post("/preview", response_class=HTMLResponse, name="preview_markdown")
+def preview_markdown(
+    request: Request,
+    content: str = Form(default=""),
+    csrf_token: str = Form(default=""),
+    settings: Settings = Depends(get_settings),
+) -> HTMLResponse:
+    _assert_csrf(request, csrf_token)
+    if not _check_rate_limit(f"preview:{_client_ip(request)}", limit=120, window=60.0):
+        return HTMLResponse(
+            "Too many preview requests",
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+    if len(content) > settings.max_content_size:
+        return HTMLResponse(
+            "Content is too large to preview",
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+        )
+    rendered = _apply_task_lists(render_markdown(content), False)
+    return HTMLResponse(str(rendered))
 
 
 def _view_redirect_url(request: Request, paste: Paste, key: str | None) -> str:
@@ -261,11 +284,36 @@ def publish(
         validation_issue = None
     else:
         if mode == "link":
-            normalized_url = _normalize_url_scheme(stripped_content)
-            if normalized_url:
-                stripped_content = normalized_url
-        is_url, view_mode = decide_view_mode(stripped_content, mode, effective_syntax)
-        allow_title_fetch = _check_rate_limit(f"title-fetch:{client_ip}", limit=10, window=60.0)
+            normalized_url = normalize_external_url(stripped_content)
+            if normalized_url is None:
+                return _home_with_error(
+                    request,
+                    settings,
+                    session,
+                    translate(current_language, "error.link_url"),
+                    title or "",
+                    tags,
+                    content,
+                    custom_slug,
+                    effective_syntax,
+                    mode,
+                    requested_syntax=syntax,
+                    expires=expires,
+                    visibility=requested_visibility,
+                )
+            stripped_content = normalized_url
+            is_url, view_mode = True, "link"
+        else:
+            is_url, view_mode = decide_view_mode(stripped_content, mode, effective_syntax)
+            if is_url:
+                normalized_url = normalize_external_url(stripped_content)
+                if normalized_url is None:
+                    is_url, view_mode = False, "code"
+                else:
+                    stripped_content = normalized_url
+        allow_title_fetch = settings.enable_title_fetch and _check_rate_limit(
+            f"title-fetch:{client_ip}", limit=10, window=60.0
+        )
         title = _resolve_short_link_title(title, stripped_content, is_url, allow_fetch=allow_title_fetch)
         validation_issue = None if is_url else validate_content(content, effective_syntax)
     if validation_issue:
@@ -477,6 +525,11 @@ def edit_paste_form(
         return _expired_paste_response(request, session, settings, paste, current_user)
     collaboration_joined = _maybe_attach_collaborator(session, paste, current_user, key)
     form_key = paste.edit_key if _is_owned_by_user(paste, current_user) else (key or paste.edit_key)
+    unsafe_link_warning = (
+        (paste.is_url or paste.view_mode == "link")
+        and not paste.is_encrypted
+        and normalize_external_url(paste.content) is None
+    )
     return templates.TemplateResponse(
         request=request,
         name="edit.html",
@@ -490,6 +543,7 @@ def edit_paste_form(
             changes_url=_changes_url(request, paste, current_user, key),
             view_url=_paste_view_url(request, paste, current_user, key),
             collaboration_joined=collaboration_joined,
+            unsafe_link_warning=unsafe_link_warning,
             syntax_management="manual",
             form_values={
                 "title": paste.title or "",
@@ -632,11 +686,37 @@ def edit_paste(
         validation_issue = None
     else:
         if mode == "link":
-            normalized_url = _normalize_url_scheme(stripped_content)
-            if normalized_url:
-                stripped_content = normalized_url
-        is_url, view_mode = decide_view_mode(stripped_content, mode, effective_syntax)
-        allow_title_fetch = _check_rate_limit(f"title-fetch:{client_ip}", limit=10, window=60.0)
+            normalized_url = normalize_external_url(stripped_content)
+            if normalized_url is None:
+                return _edit_with_error(
+                    request,
+                    settings,
+                    session,
+                    paste,
+                    key,
+                    translate(current_language, "error.link_url"),
+                    title or "",
+                    tags,
+                    content,
+                    custom_slug,
+                    effective_syntax,
+                    mode,
+                    requested_syntax=syntax,
+                    visibility=requested_visibility,
+                )
+            stripped_content = normalized_url
+            is_url, view_mode = True, "link"
+        else:
+            is_url, view_mode = decide_view_mode(stripped_content, mode, effective_syntax)
+            if is_url:
+                normalized_url = normalize_external_url(stripped_content)
+                if normalized_url is None:
+                    is_url, view_mode = False, "code"
+                else:
+                    stripped_content = normalized_url
+        allow_title_fetch = settings.enable_title_fetch and _check_rate_limit(
+            f"title-fetch:{client_ip}", limit=10, window=60.0
+        )
         title = _resolve_short_link_title(title, stripped_content, is_url, allow_fetch=allow_title_fetch)
         validation_issue = None if is_url else validate_content(content, effective_syntax)
     if validation_issue:
@@ -843,6 +923,12 @@ def revision_compare(
     revision = _get_revision_or_404(session, paste.id, revision_number)
     current_panel = _build_content_view(paste.content, paste.syntax, paste.view_mode)
     revision_panel = _build_content_view(revision.content, revision.syntax, revision.view_mode)
+    for panel in (current_panel, revision_panel):
+        if panel["rendered_markdown"]:
+            panel["rendered_markdown"] = _apply_task_lists(
+                _apply_wiki_links(panel["rendered_markdown"], session, current_user, key),
+                False,
+            )
 
     return templates.TemplateResponse(
         request=request,
@@ -883,6 +969,12 @@ def revision_view(
 
     revision = _get_revision_or_404(session, paste.id, revision_number)
     revision_view_data = _build_content_view(revision.content, revision.syntax, revision.view_mode)
+    rendered_markdown = revision_view_data["rendered_markdown"]
+    if rendered_markdown:
+        rendered_markdown = _apply_task_lists(
+            _apply_wiki_links(rendered_markdown, session, current_user, key),
+            False,
+        )
 
     return templates.TemplateResponse(
         request=request,
@@ -895,7 +987,7 @@ def revision_view(
             paste=paste,
             revision=revision,
             compare_url=_revision_compare_url(request, paste, revision.revision_number, current_user, key),
-            rendered_markdown=revision_view_data["rendered_markdown"],
+            rendered_markdown=rendered_markdown,
             lines=revision_view_data["lines"],
             resolved_view_syntax=revision_view_data["resolved_view_syntax"],
             line_count=revision_view_data["line_count"],
@@ -1151,14 +1243,17 @@ def view_paste(
         or paste.is_encrypted
         or bool(key)
     )
-    if paste.is_url:
+    link_paste = (paste.is_url or paste.view_mode == "link") and not paste.is_encrypted
+    safe_link_target = normalize_external_url(paste.content) if link_paste else None
+    if link_paste and safe_link_target:
         response = RedirectResponse(
-            url=paste.content,
+            url=safe_link_target,
             status_code=status.HTTP_307_TEMPORARY_REDIRECT,
         )
         if sensitive_view:
             response.headers["X-Robots-Tag"] = "noindex, nofollow"
         return response
+    unsafe_link = link_paste and safe_link_target is None
 
     visibility_value = paste_visibility(paste)
     link_key = _private_link_key(paste, current_user, key)
@@ -1206,11 +1301,15 @@ def view_paste(
         return response
 
     pygments_theme = _resolve_pygments_theme(current_user)
-    view_data = _build_content_view(paste.content, paste.syntax, paste.view_mode, pygments_theme)
-    rendered_markdown = view_data["rendered_markdown"]
-    if rendered_markdown:
-        rendered_markdown = _apply_wiki_links(rendered_markdown, session, current_user, key)
-        rendered_markdown = _apply_task_lists(rendered_markdown, can_edit)
+    if unsafe_link:
+        view_data = _build_content_view(paste.content, "text", "code")
+        rendered_markdown = None
+    else:
+        view_data = _build_content_view(paste.content, paste.syntax, paste.view_mode, pygments_theme)
+        rendered_markdown = view_data["rendered_markdown"]
+        if rendered_markdown:
+            rendered_markdown = _apply_wiki_links(rendered_markdown, session, current_user, key)
+            rendered_markdown = _apply_task_lists(rendered_markdown, can_edit)
 
     response = templates.TemplateResponse(
         request=request,
@@ -1237,6 +1336,7 @@ def view_paste(
             expiry_text=_expiry_status_text(paste, current_language),
             backlinks=_paste_backlinks(session, paste, current_user, key),
             pygments_css=pygments_theme_css(pygments_theme),
+            unsafe_link=unsafe_link,
         ),
     )
     if sensitive_view:

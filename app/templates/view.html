@@ -42,6 +42,9 @@
 </section>
 
 {% if pygments_css %}<style>{{ pygments_css }}</style>{% endif %}
+{% if unsafe_link %}
+<div class="message error">{{ t("error.unsafe_link") }}</div>
+{% endif %}
 <section class="surface surface-viewer">
     {% if paste.is_encrypted %}
     <div class="encrypted-block" id="encrypted-content" data-encrypted-view
