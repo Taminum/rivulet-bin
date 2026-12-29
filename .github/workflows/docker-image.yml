@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - revitalization
   workflow_dispatch:
 
 jobs:
