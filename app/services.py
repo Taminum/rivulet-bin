@@ -87,7 +87,7 @@ from markupsafe import (
     Markup,
     escape,
 )
-from sqlalchemy import select
+from sqlalchemy import and_, not_, or_, select
 from sqlalchemy.orm import (
     Session,
     joinedload,
@@ -247,7 +247,10 @@ def _base_context(request: Request, settings: Settings, current_user: User | Non
     def t(key: str, **kwargs: object) -> str:
         return translate(language, key, **kwargs)
 
-    csrf_token = request.cookies.get("csrf_token") or secrets.token_hex(32)
+    csrf_token = getattr(request.state, "csrf_token", None) or request.cookies.get("csrf_token")
+    if not csrf_token:
+        csrf_token = secrets.token_hex(32)
+        request.state.csrf_token = csrf_token
 
     return {
         "request": request,
@@ -2156,6 +2159,26 @@ def _is_paste_expired(paste: Paste) -> bool:
     if paste.expire_after_views is not None and paste.view_count >= paste.expire_after_views:
         return True
     return False
+
+def _active_paste_conditions(now: datetime | None = None) -> tuple:
+    reference = now or datetime.now(timezone.utc)
+    return (
+        or_(Paste.expire_at.is_(None), Paste.expire_at > reference),
+        or_(
+            Paste.expire_after_views.is_(None),
+            Paste.view_count < Paste.expire_after_views,
+        ),
+    )
+
+def _purge_expired_pastes(session: Session) -> int:
+    expired = session.scalars(
+        select(Paste).where(not_(and_(*_active_paste_conditions())))
+    ).all()
+    for paste in expired:
+        session.delete(paste)
+    if expired:
+        session.commit()
+    return len(expired)
 
 def _expiry_status_text(paste: Paste, language: str) -> str | None:
     if paste.expire_after_views is not None:

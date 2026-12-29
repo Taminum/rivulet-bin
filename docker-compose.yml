@@ -12,6 +12,9 @@ services:
       - --proxy-headers
     env_file:
       - .env
+    environment:
+      ENVIRONMENT: production
+      SECRET_SALT: ${SECRET_SALT:?Set SECRET_SALT in .env to a random value (see README)}
     ports:
       - "15212:15212"
     depends_on:

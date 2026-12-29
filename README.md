@@ -18,15 +18,26 @@ The project publishes a ready-to-run Docker image to GHCR:
 
 - `ghcr.io/taminum/rivulet-bin:latest`
 
-Run it with Docker Compose:
+Docker Compose requires a `.env` file with a unique `SECRET_SALT`. Generate one and put it in `.env`:
+
+```bash
+cp .env.example .env
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Also change `POSTGRES_PASSWORD` in `.env`, then start the stack:
 
 ```bash
 docker compose up -d
 ```
 
+Compose starts the app with `ENVIRONMENT=production`. The app refuses to start if `SECRET_SALT` is empty or a known placeholder such as `change-me-in-production` or `change-me-before-production`.
+
 Then open [http://localhost:15212](http://localhost:15212).
 
 ## Local run
+
+Requires Python 3.11.
 
 ```bash
 python -m venv .venv
@@ -35,12 +46,22 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --port 15212
 ```
 
+No `.env` file is required for local development: if `SECRET_SALT` is unset, the app generates an ephemeral random salt and logs a warning, so sessions reset on every restart. Set `SECRET_SALT` explicitly if you want sessions to survive restarts.
+
 Then open [http://localhost:15212](http://localhost:15212).
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+CI runs the same suite on pushes and pull requests to `main` (`.github/workflows/tests.yml`).
 
 ## Manual QA
 
-There's no automated test suite yet, so a few behaviors worth checking by
-hand after touching expiry logic:
+Automated tests cover the main regression scenarios; a few behaviors still worth checking by hand after touching expiry logic:
 
 - **Burn-after-read / expiry bypass via raw and PDF export** - create a
   paste with "Expires: after 1 view", open `/{slug}` once (this should
@@ -51,6 +72,8 @@ hand after touching expiry logic:
   - `/raw/{slug}/pdf` returns 404, not a downloadable PDF.
 
 ## Docker Compose
+
+Create `.env` from `.env.example` and fill in `SECRET_SALT` (see Quick Install), then:
 
 ```bash
 docker compose up -d
@@ -78,5 +101,7 @@ You can rebrand the service with environment variables:
 
 - `SITE_NAME`
 - `SITE_TAGLINE`
-- `SECRET_SALT`
+- `SECRET_SALT` - required in production; must be a unique random value (generate with `python -c "import secrets; print(secrets.token_hex(32))"`). The app refuses to start with an empty or known placeholder value.
+- `ENVIRONMENT` - set to `production` in Docker Compose; local runs default to `development`, where an unset `SECRET_SALT` falls back to an ephemeral random salt with a warning.
+- `DATABASE_URL`
 - `MAX_CONTENT_SIZE`
