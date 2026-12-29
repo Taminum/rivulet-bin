@@ -373,9 +373,7 @@
                         </div>
                         {% if item.tags %}
                         <div class="tag-list tag-list-compact">
-                            {% for tag in item.tags %}
                             {% for tag_link in item.tag_links %}<a class="tag-pill tag-pill-link {% if tag_link.is_active %}is-active{% endif %}" href="{{ tag_link.url }}">#{{ tag_link.tag }}</a>{% endfor %}
-                            {% endfor %}
                         </div>
                         {% endif %}
                         {% if item.slug_conflict %}
@@ -447,9 +445,7 @@
                         </div>
                         {% if item.tags %}
                         <div class="tag-list tag-list-compact">
-                            {% for tag in item.tags %}
                             {% for tag_link in item.tag_links %}<a class="tag-pill tag-pill-link {% if tag_link.is_active %}is-active{% endif %}" href="{{ tag_link.url }}">#{{ tag_link.tag }}</a>{% endfor %}
-                            {% endfor %}
                         </div>
                         {% endif %}
                         <div class="account-actions">
@@ -502,9 +498,7 @@
                         </div>
                         {% if item.tags %}
                         <div class="tag-list tag-list-compact">
-                            {% for tag in item.tags %}
                             {% for tag_link in item.tag_links %}<a class="tag-pill tag-pill-link {% if tag_link.is_active %}is-active{% endif %}" href="{{ tag_link.url }}">#{{ tag_link.tag }}</a>{% endfor %}
-                            {% endfor %}
                         </div>
                         {% endif %}
                         <div class="account-actions">

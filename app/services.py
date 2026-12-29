@@ -43,6 +43,7 @@ from app.access import (
     remaining_views,
 )
 from app.config import HOST_HEADER_RE, Settings, get_settings
+from app.database import engine as _database_engine
 from app.i18n import (
     SUPPORTED_LANGUAGES,
     SUPPORTED_THEME_PREFERENCES,
@@ -118,7 +119,7 @@ from markupsafe import (
     Markup,
     escape,
 )
-from sqlalchemy import and_, delete, false, func, not_, or_, select, true, update
+from sqlalchemy import and_, delete, event, false, func, not_, or_, select, true, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import (
     Session,
@@ -956,6 +957,17 @@ def _render_auth_page(
 
 LIKE_ESCAPE_CHAR = "!"
 
+if _database_engine.dialect.name == "sqlite":
+
+    @event.listens_for(_database_engine, "connect")
+    def _configure_sqlite_unicode_lower(dbapi_connection, _connection_record) -> None:
+        dbapi_connection.create_function(
+            "lower",
+            1,
+            lambda value: value.casefold() if isinstance(value, str) else value,
+            deterministic=True,
+        )
+
 
 def _like_escape(value: str) -> str:
     return (
@@ -1015,8 +1027,8 @@ def _account_tab_select(tab: str, user_id: int, *, columns=None):
     return stmt, (Paste.updated_at.desc(), Paste.created_at.desc()), Paste
 
 
-def _account_search_condition(tab: str, query: str):
-    pattern = _like_contains(query)
+def _account_search_token_condition(tab: str, token: str):
+    pattern = _like_contains(token)
     if tab in {"saved", "links", "shared"}:
         return or_(
             Paste.title.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
@@ -1041,6 +1053,13 @@ def _account_search_condition(tab: str, query: str):
         Note.content.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
         Note.tags_json.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
     )
+
+
+def _account_search_condition(tab: str, query: str):
+    tokens = [token for token in query.split() if token]
+    if not tokens:
+        return true()
+    return and_(*[_account_search_token_condition(tab, token) for token in tokens])
 
 
 def _account_tag_condition(model, tag: str):

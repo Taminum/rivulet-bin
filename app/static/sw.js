@@ -74,6 +74,10 @@ self.addEventListener("activate", (event) => {
 });
 
 async function handleStaticRequest(request, url) {
+  const requestedVersion = url.searchParams.get("v");
+  if (requestedVersion && requestedVersion !== ASSET_VERSION) {
+    return fetch(request);
+  }
   const cache = await caches.open(CACHE_NAME);
   const cacheKey = staticCacheKey(url);
   const cached = await cache.match(cacheKey);

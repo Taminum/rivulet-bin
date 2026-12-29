@@ -355,3 +355,78 @@ def test_notes_dialog_data_and_js_ui_fixes(client):
     assert "restoreDialogFocus" in script
     assert 'register(swUrl, { scope: "/" })' in script
     assert 'scriptUrl.endsWith("/static/sw.js")' in script
+
+
+def test_account_search_matches_all_words_across_fields(client):
+    register_user(client, "multi_word")
+    user_id = _user_id("multi_word")
+    _add_paste(user_id, "alpha-beta", title="Alpha", content="body", tags=["beta"])
+    _add_paste(user_id, "alpha-gamma", title="Alpha", content="body", tags=["gamma"])
+    _add_bookmark(user_id, "Rust Guide", "https://example.com/rust", description="async runtime", tags=["docs"])
+    _add_note(user_id, "Shopping list", "buy milk and bread", tags=["home"])
+
+    for query in ("alpha beta", "beta alpha"):
+        page = client.get("/account", params={"tab": "saved", "q": query})
+        assert page.status_code == 200
+        assert _card_count(page.text) == 1
+        assert "alpha-beta" in page.text
+        assert "alpha-gamma" not in page.text
+
+    missing = client.get("/account", params={"tab": "saved", "q": "alpha delta"})
+    assert missing.status_code == 200
+    assert _card_count(missing.text) == 0
+
+    bookmark_page = client.get("/account", params={"tab": "bookmarks", "q": "rust runtime"})
+    assert bookmark_page.status_code == 200
+    assert _card_count(bookmark_page.text) == 1
+    assert "Rust Guide" in bookmark_page.text
+
+    note_page = client.get("/account", params={"tab": "notes", "q": "shopping bread"})
+    assert note_page.status_code == 200
+    assert _card_count(note_page.text) == 1
+    assert "Shopping list" in note_page.text
+
+
+def test_account_search_is_unicode_case_insensitive(client):
+    register_user(client, "cyr_user")
+    user_id = _user_id("cyr_user")
+    _add_paste(user_id, "cyr-paste", title="Привет мир", content="тело", tags=["заметка"])
+    _add_bookmark(user_id, "Книга", "https://example.com/книга", description="Описание")
+    _add_note(user_id, "Список", "Купить молоко")
+
+    for query in ("привет", "ПРИВЕТ"):
+        page = client.get("/account", params={"tab": "saved", "q": query})
+        assert page.status_code == 200
+        assert _card_count(page.text) == 1
+        assert "Привет мир" in page.text
+
+    bookmark_page = client.get("/account", params={"tab": "bookmarks", "q": "КНИГА"})
+    assert bookmark_page.status_code == 200
+    assert _card_count(bookmark_page.text) == 1
+    assert "Книга" in bookmark_page.text
+
+    note_page = client.get("/account", params={"tab": "notes", "q": "МОЛОКО"})
+    assert note_page.status_code == 200
+    assert _card_count(note_page.text) == 1
+    assert "Список" in note_page.text
+
+
+def test_tag_pills_render_once_per_tag(client):
+    register_user(client, "tag_dup")
+    user_id = _user_id("tag_dup")
+    _add_paste(user_id, "tagged-paste", title="Tagged paste", tags=["alpha", "beta", "gamma"])
+    _add_bookmark(user_id, "Tagged bookmark", "https://example.com/t", tags=["one", "two", "three"])
+    _add_note(user_id, "Tagged note", "body", tags=["red", "green", "blue"])
+
+    cases = (
+        ("saved", ["alpha", "beta", "gamma"]),
+        ("bookmarks", ["one", "two", "three"]),
+        ("notes", ["red", "green", "blue"]),
+    )
+    for tab, tags in cases:
+        page = client.get("/account", params={"tab": tab})
+        assert page.status_code == 200
+        card = re.search(r'<article class="account-card".*?</article>', page.text, re.S)
+        assert card is not None
+        for tag in tags:
+            assert card.group(0).count(f">#{tag}</a>") == 1, (tab, tag)

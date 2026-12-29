@@ -107,7 +107,7 @@ async function mockFetch(input, init = {}) {
     });
   }
   if (url.pathname.startsWith("/static/")) {
-    return new FakeResponse(`asset:${url.pathname}`, {
+    return new FakeResponse(`asset:${url.pathname}${url.search}`, {
       headers: { "Content-Type": "application/octet-stream" },
     });
   }
@@ -209,16 +209,34 @@ await check("install precaches only /static/ assets into the versioned cache", a
   }
 });
 
-await check("static assets are cached cache-first across ?v= queries", async () => {
+await check("static assets are cache-first for the worker version and bypass stale cache for another version", async () => {
   fetchLog.length = 0;
-  const first = await dispatchFetch(makeRequest("/static/styles.css?v=other"));
-  assert.equal(first.responded, true);
-  assert.equal(first.response.status, 200);
-  const fetchCountAfterFirst = fetchLog.length;
-  const second = await dispatchFetch(makeRequest("/static/styles.css?v=another"));
-  assert.equal(second.responded, true);
-  assert.equal(fetchLog.length, fetchCountAfterFirst, "second request should hit cache");
-  assert.equal(await second.response.text(), await first.response.text());
+  const cached = await dispatchFetch(makeRequest(`/static/styles.css?v=${VERSION}`));
+  assert.equal(cached.responded, true);
+  assert.equal(cached.response.status, 200);
+  assert.equal(await cached.response.text(), "asset:/static/styles.css");
+  assert.equal(fetchLog.length, 0, "matching version should use the precached asset");
+
+  const fresh = await dispatchFetch(makeRequest(`/static/extra.js?v=${VERSION}`));
+  assert.equal(fresh.responded, true);
+  assert.equal(await fresh.response.text(), `asset:/static/extra.js?v=${VERSION}`);
+  const fetchCountAfterFresh = fetchLog.length;
+  const freshAgain = await dispatchFetch(makeRequest(`/static/extra.js?v=${VERSION}`));
+  assert.equal(await freshAgain.response.text(), `asset:/static/extra.js?v=${VERSION}`);
+  assert.equal(fetchLog.length, fetchCountAfterFresh, "matching version should hit cache after first fetch");
+
+  fetchLog.length = 0;
+  const mismatch = await dispatchFetch(makeRequest("/static/styles.css?v=next"));
+  assert.equal(mismatch.responded, true);
+  assert.equal(await mismatch.response.text(), "asset:/static/styles.css?v=next");
+  assert.equal(fetchLog.length, 1, "mismatched version must bypass the old cache");
+  const mismatchAgain = await dispatchFetch(makeRequest("/static/styles.css?v=next"));
+  assert.equal(await mismatchAgain.response.text(), "asset:/static/styles.css?v=next");
+  assert.equal(fetchLog.length, 2, "mismatched version must not be cached in the old worker cache");
+
+  const stillCached = await dispatchFetch(makeRequest(`/static/styles.css?v=${VERSION}`));
+  assert.equal(await stillCached.response.text(), "asset:/static/styles.css");
+  assert.equal(fetchLog.length, 2, "old cache must stay untouched by the new version");
 });
 
 await check("no-store static responses are not cached", async () => {
