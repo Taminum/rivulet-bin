@@ -1261,8 +1261,8 @@ def _parse_archive_datetime(value: object) -> datetime | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
-    return parsed
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 def _is_int_value(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
@@ -1505,8 +1505,15 @@ def _restore_paste_revisions(
     report: ProfileImportReport,
     revision_budget: dict[str, int],
 ) -> None:
-    if not isinstance(revisions_payload, list):
+    def _record_initial_revision() -> None:
+        if revision_budget["remaining"] <= 0:
+            report.skipped += 1
+            return
         _record_revision(session, paste, current_user, event="created")
+        revision_budget["remaining"] -= 1
+
+    if not isinstance(revisions_payload, list):
+        _record_initial_revision()
         return
 
     candidates: list[tuple[int, dict]] = []
@@ -1587,7 +1594,7 @@ def _restore_paste_revisions(
         revision_budget["remaining"] -= 1
 
     if restored == 0:
-        _record_revision(session, paste, current_user, event="created")
+        _record_initial_revision()
 
 def _import_paste_items(
     session: Session,

@@ -677,11 +677,10 @@ def test_import_duplicate_conflict_and_shared_policy(clients):
     assert reclaimed.content == "reclaimed body"
 
 
-def test_import_preserves_future_expiry(clients):
-    alice = clients("alice")
-    from datetime import datetime, timedelta, timezone
+def test_import_preserves_future_expiry_and_normalizes_offsets(clients):
+    from datetime import datetime, timezone
 
-    future = (datetime.now(timezone.utc) + timedelta(hours=2)).isoformat()
+    alice = clients("alice")
     archive = {
         "version": 2,
         "sections": {
@@ -689,8 +688,9 @@ def test_import_preserves_future_expiry(clients):
                 {
                     "slug": "future-expiry",
                     "content": "future expiry body",
-                    "expire_at": future,
+                    "expire_at": "2099-01-01T16:00:00+03:00",
                     "expire_after_views": 5,
+                    "created_at": "2098-12-31T22:00:00-05:00",
                 }
             ]
         },
@@ -700,8 +700,15 @@ def test_import_preserves_future_expiry(clients):
     assert params["imported"] == "1"
     row = get_paste_row("future-expiry")
     assert row.expire_after_views == 5
-    assert row.expire_at is not None
     assert row.view_count == 0
+    stored_expire = row.expire_at
+    if stored_expire.tzinfo is None:
+        stored_expire = stored_expire.replace(tzinfo=timezone.utc)
+    assert stored_expire == datetime(2099, 1, 1, 13, 0, tzinfo=timezone.utc)
+    stored_created = row.created_at
+    if stored_created.tzinfo is None:
+        stored_created = stored_created.replace(tzinfo=timezone.utc)
+    assert stored_created == datetime(2099, 1, 1, 3, 0, tzinfo=timezone.utc)
 
 
 def test_import_enforces_revision_caps(clients, monkeypatch):
@@ -730,15 +737,17 @@ def test_import_enforces_revision_caps(clients, monkeypatch):
                         {"revision_number": 2, "content": "s2"},
                     ],
                 },
+                {"slug": "rev-paste-three", "content": "body three"},
             ]
         },
     }
     response = _post_import(alice, archive)
     params = _location_params(response)
-    assert params["imported"] == "2"
-    assert params["skipped"] == "3"
+    assert params["imported"] == "3"
+    assert params["skipped"] == "4"
     assert [rev.revision_number for rev in _revisions_for("rev-paste-one")] == [1, 2]
     assert [rev.revision_number for rev in _revisions_for("rev-paste-two")] == [1]
+    assert _revisions_for("rev-paste-three") == []
 
 
 def test_encrypted_paste_export_import_never_exposes_keys_or_plaintext(clients):

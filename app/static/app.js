@@ -1585,8 +1585,10 @@ function readSessionValue(name) {
 function writeSessionValue(name, value) {
   try {
     sessionStorage.setItem(name, value);
+    return true;
   } catch {
     // sessionStorage may be unavailable; the key then lives only in the URL fragment.
+    return false;
   }
 }
 
@@ -1609,9 +1611,7 @@ function rememberEncryptionKeyForSlug(slug, key) {
 }
 
 function rememberPendingEncryptionKey(key) {
-  if (key) {
-    writeSessionValue(ENC_PENDING_KEY, key);
-  }
+  return key ? writeSessionValue(ENC_PENDING_KEY, key) : false;
 }
 
 function clearPendingEncryptionKey() {
@@ -1769,6 +1769,9 @@ for (const form of forms) {
       const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
       const keyB64Url = base64UrlEncode(await crypto.subtle.exportKey("raw", key));
       const ciphertext = await encryptToPayload(plaintext, key);
+      if (!rememberPendingEncryptionKey(keyB64Url)) {
+        throw new Error("Encryption key could not be stored");
+      }
       textarea.value = ciphertext;
       if (!form.querySelector('input[name="encrypted"]')) {
         const hidden = document.createElement("input");
@@ -1777,7 +1780,6 @@ for (const form of forms) {
         hidden.value = "true";
         form.appendChild(hidden);
       }
-      rememberPendingEncryptionKey(keyB64Url);
       encryptedReady = true;
       // CodeMirror monkey-patches form.submit() to re-save the editor's
       // plaintext into the textarea; call the native submit to keep the
@@ -1907,10 +1909,10 @@ if (encryptedEditForm) {
       }
       rememberPendingEncryptionKey(decryptKeyB64Url);
       rememberEncryptionKeyForSlug(slug, decryptKeyB64Url);
-      if (window.location.hash) {
-        const baseAction = (encryptedEditForm.getAttribute("action") || "").split("#")[0];
-        encryptedEditForm.setAttribute("action", `${baseAction}${window.location.hash}`);
-      }
+      const keyFragment = `#key=${decryptKeyB64Url}`;
+      window.location.hash = keyFragment;
+      const baseAction = (encryptedEditForm.getAttribute("action") || "").split("#")[0];
+      encryptedEditForm.setAttribute("action", `${baseAction}${keyFragment}`);
       encryptedReady = true;
       HTMLFormElement.prototype.submit.call(encryptedEditForm);
     })().catch((error) => {

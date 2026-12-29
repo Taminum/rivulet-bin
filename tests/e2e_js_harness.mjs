@@ -119,6 +119,7 @@ function makeEvent() {
 class FakeStorage {
   constructor(initial = {}) {
     this.map = new Map(Object.entries(initial));
+    this.failWrites = false;
   }
   get length() {
     return this.map.size;
@@ -130,6 +131,9 @@ class FakeStorage {
     return this.map.has(key) ? this.map.get(key) : null;
   }
   setItem(key, value) {
+    if (this.failWrites) {
+      throw new Error("QuotaExceededError");
+    }
     this.map.set(key, String(value));
   }
   removeItem(key) {
@@ -574,6 +578,38 @@ await run("edit page falls back to slug-scoped key when hash is missing after re
   await sleep(60);
   assert.equal(ctx.save.disabled, false);
   assert.equal(ctx.textarea.value, "reload body");
+});
+
+await run("publish aborts without submitting when the generated key cannot be stored", async () => {
+  const ctx = loadWithBuilder(({ HTMLFormElement, Element, storage }) => {
+    storage.failWrites = true;
+    const form = new HTMLFormElement("form");
+    const toggle = new Element("input", { attrs: { "data-encrypt-toggle": "" } });
+    toggle.checked = true;
+    const textarea = new Element("textarea", { classes: ["editor-source"] });
+    textarea.value = "secret body";
+    form.appendChild(toggle);
+    form.appendChild(textarea);
+    return { forms: [form], elements: [form], form, toggle, textarea };
+  });
+  const event = makeEvent();
+  ctx.form.dispatch("submit", event);
+  assert.equal(event.defaultPrevented, true);
+  await sleep(80);
+  assert.equal(ctx.state.nativeSubmits.length, 0);
+  assert.equal(ctx.textarea.value, "secret body");
+  assert.equal(ctx.form.querySelector('input[name="encrypted"]'), null);
+  assert.equal(ctx.state.alerts.length, 1);
+  assert.equal(Object.keys(ctx.storage.dump()).length, 0);
+
+  ctx.storage.failWrites = false;
+  const retry = makeEvent();
+  ctx.form.dispatch("submit", retry);
+  assert.equal(retry.defaultPrevented, true);
+  await sleep(80);
+  assert.equal(ctx.state.nativeSubmits.length, 1);
+  assert.notEqual(ctx.textarea.value, "secret body");
+  assert.ok(ctx.storage.dump()["rivulet-enc-key:pending"]);
 });
 
 await run("publishing a plaintext paste clears any stale pending key", async () => {

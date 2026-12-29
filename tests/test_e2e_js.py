@@ -20,4 +20,4 @@ def test_encrypted_editor_js_flow():
         timeout=120,
     )
     assert result.returncode == 0, result.stdout + "\n" + result.stderr
-    assert "9/9 JS E2E harness checks passed" in result.stdout
+    assert "10/10 JS E2E harness checks passed" in result.stdout
