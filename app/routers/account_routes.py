@@ -13,6 +13,10 @@ from fastapi import (
     UploadFile,
     status,
 )
+from app.auth import (
+    hash_password,
+    verify_password,
+)
 from app.config import (
     Settings,
     get_settings,
@@ -53,7 +57,11 @@ from app.services import (
     _build_profile_export_payload,
     _can_user_delete_paste,
     _can_user_edit_paste,
+    _check_rate_limit,
+    _clear_auth_cookie,
+    _clear_history_cookie,
     _current_user,
+    _delete_user_account,
     _get_bookmark_or_404,
     _get_note_or_404,
     _get_paste_or_404,
@@ -68,6 +76,7 @@ from app.services import (
     _render_account_page,
     _resolve_language,
     _serialize_tags,
+    _set_auth_cookie,
     _set_preference_cookies,
 )
 
@@ -162,7 +171,115 @@ def update_account_preferences(
 
     redirect_url = _build_account_redirect_url(request, "settings", notice="settings_updated")
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
-    _set_preference_cookies(response, current_user)
+    _set_preference_cookies(response, current_user, request)
+    return response
+
+
+@router.post("/account/settings/password")
+def change_account_password(
+    request: Request,
+    current_password: str = Form(default=""),
+    new_password: str = Form(default=""),
+    confirm_password: str = Form(default=""),
+    csrf_token: str = Form(default=""),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    _assert_csrf(request, csrf_token)
+    current_user = _current_user(request, session, settings)
+    if current_user is None:
+        return RedirectResponse(url="/login?next=%2Faccount%3Ftab%3Dsettings", status_code=status.HTTP_303_SEE_OTHER)
+    current_language = _resolve_language(request, current_user)
+
+    if not _check_rate_limit(f"password:{current_user.id}", limit=5, window=60.0):
+        return _render_account_page(
+            request,
+            session,
+            settings,
+            current_user,
+            active_tab="settings",
+            password_error=translate(current_language, "auth.error_rate_limited"),
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
+    error: str | None = None
+    if not verify_password(current_password, current_user.password_hash):
+        error = translate(current_language, "settings.error_current_password")
+    elif len(new_password) < 8:
+        error = translate(current_language, "auth.error_password_length")
+    elif new_password != confirm_password:
+        error = translate(current_language, "auth.error_password_mismatch")
+    elif verify_password(new_password, current_user.password_hash):
+        error = translate(current_language, "settings.error_same_password")
+
+    if error:
+        return _render_account_page(
+            request,
+            session,
+            settings,
+            current_user,
+            active_tab="settings",
+            password_error=error,
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    current_user.password_hash = hash_password(new_password)
+    current_user.session_version = (current_user.session_version or 0) + 1
+    session.add(current_user)
+    session.commit()
+    redirect_url = _build_account_redirect_url(request, "settings", notice="password_updated")
+    response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
+    _set_auth_cookie(response, current_user, settings, request)
+    return response
+
+
+@router.post("/account/settings/delete")
+def delete_account(
+    request: Request,
+    current_password: str = Form(default=""),
+    confirm_delete: str = Form(default=""),
+    csrf_token: str = Form(default=""),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    _assert_csrf(request, csrf_token)
+    current_user = _current_user(request, session, settings)
+    if current_user is None:
+        return RedirectResponse(url="/login?next=%2Faccount%3Ftab%3Dsettings", status_code=status.HTTP_303_SEE_OTHER)
+    current_language = _resolve_language(request, current_user)
+
+    if not _check_rate_limit(f"account-delete:{current_user.id}", limit=5, window=300.0):
+        return _render_account_page(
+            request,
+            session,
+            settings,
+            current_user,
+            active_tab="settings",
+            account_delete_error=translate(current_language, "auth.error_rate_limited"),
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+
+    error: str | None = None
+    if confirm_delete.strip().lower() not in {"yes", "on", "true", "1"}:
+        error = translate(current_language, "settings.error_delete_confirm")
+    elif not verify_password(current_password, current_user.password_hash):
+        error = translate(current_language, "settings.error_current_password")
+
+    if error:
+        return _render_account_page(
+            request,
+            session,
+            settings,
+            current_user,
+            active_tab="settings",
+            account_delete_error=error,
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+
+    _delete_user_account(session, current_user)
+    response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    _clear_auth_cookie(response, request)
+    _clear_history_cookie(response, request)
     return response
 
 @router.get("/account/export")
@@ -202,6 +319,17 @@ async def import_account_archive(
         return RedirectResponse(url="/login?next=%2Faccount%3Ftab%3Dsettings", status_code=status.HTTP_303_SEE_OTHER)
 
     current_language = _resolve_language(request, current_user)
+    if not _check_rate_limit(f"import:{current_user.id}", limit=5, window=300.0):
+        return _render_account_page(
+            request,
+            session,
+            settings,
+            current_user,
+            active_tab="settings",
+            import_form={"section": _normalize_profile_transfer_section(section) or "all"},
+            import_error=translate(current_language, "auth.error_rate_limited"),
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
     normalized_section = _normalize_profile_transfer_section(section)
     if normalized_section is None:
         return _render_account_page(
@@ -287,7 +415,7 @@ async def import_account_archive(
     redirect_url = _build_account_redirect_url(request, "settings", notice="import_completed")
     redirect_url = f"{redirect_url}&imported={imported_count}"
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
-    _set_preference_cookies(response, current_user)
+    _set_preference_cookies(response, current_user, request)
     return response
 
 @router.post("/account/bookmarks")

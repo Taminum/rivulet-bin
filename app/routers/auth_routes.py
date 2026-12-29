@@ -9,6 +9,7 @@ from fastapi import (
     status,
 )
 from app.auth import (
+    DUMMY_PASSWORD_HASH,
     hash_password,
     normalize_next_path,
     verify_password,
@@ -31,6 +32,8 @@ from app.services import (
     _assert_csrf,
     _check_rate_limit,
     _clear_auth_cookie,
+    _clear_history_cookie,
+    _client_ip,
     _current_user,
     _normalize_username,
     _render_auth_page,
@@ -84,7 +87,7 @@ def register(
     if current_user:
         return RedirectResponse(url=target_path, status_code=status.HTTP_303_SEE_OTHER)
 
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _client_ip(request)
     if not _check_rate_limit(f"register:{client_ip}", limit=5, window=60.0):
         return _render_auth_page(
             request,
@@ -132,8 +135,8 @@ def register(
     session.commit()
 
     response = RedirectResponse(url=target_path, status_code=status.HTTP_303_SEE_OTHER)
-    _set_auth_cookie(response, user.id, settings)
-    _set_preference_cookies(response, user)
+    _set_auth_cookie(response, user, settings, request)
+    _set_preference_cookies(response, user, request)
     return response
 
 @router.get("/login", response_class=HTMLResponse)
@@ -175,8 +178,13 @@ def login(
     if current_user:
         return RedirectResponse(url=target_path, status_code=status.HTTP_303_SEE_OTHER)
 
-    client_ip = request.client.host if request.client else "unknown"
-    if not _check_rate_limit(f"login:{client_ip}", limit=10, window=60.0):
+    client_ip = _client_ip(request)
+    normalized_username = _normalize_username(username)
+    if not _check_rate_limit(f"login:{client_ip}", limit=10, window=60.0) or not _check_rate_limit(
+        f"login-user:{normalized_username}",
+        limit=5,
+        window=60.0,
+    ):
         return _render_auth_page(
             request,
             settings,
@@ -188,9 +196,10 @@ def login(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         )
 
-    normalized_username = _normalize_username(username)
     user = session.scalar(select(User).where(User.username == normalized_username))
-    if user is None or not verify_password(password, user.password_hash):
+    password_hash = user.password_hash if user is not None else DUMMY_PASSWORD_HASH
+    password_ok = verify_password(password, password_hash)
+    if user is None or not password_ok:
         return _render_auth_page(
             request,
             settings,
@@ -203,12 +212,24 @@ def login(
         )
 
     response = RedirectResponse(url=target_path, status_code=status.HTTP_303_SEE_OTHER)
-    _set_auth_cookie(response, user.id, settings)
-    _set_preference_cookies(response, user)
+    _set_auth_cookie(response, user, settings, request)
+    _set_preference_cookies(response, user, request)
     return response
 
-@router.get("/logout")
-def logout() -> RedirectResponse:
+@router.post("/logout")
+def logout(
+    request: Request,
+    csrf_token: str = Form(default=""),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> RedirectResponse:
+    _assert_csrf(request, csrf_token)
+    current_user = _current_user(request, session, settings)
+    if current_user is not None:
+        current_user.session_version = (current_user.session_version or 0) + 1
+        session.add(current_user)
+        session.commit()
     response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
-    _clear_auth_cookie(response)
+    _clear_auth_cookie(response, request)
+    _clear_history_cookie(response, request)
     return response

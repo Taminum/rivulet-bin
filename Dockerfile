@@ -15,4 +15,4 @@ USER appuser
 
 EXPOSE 15212
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "15212"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "15212", "--proxy-headers", "--forwarded-allow-ips=127.0.0.1"]

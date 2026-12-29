@@ -18,7 +18,7 @@ from app.auth import (
     create_session_token,
     read_session_token,
 )
-from app.config import Settings
+from app.config import HOST_HEADER_RE, Settings, get_settings
 from app.i18n import (
     SUPPORTED_LANGUAGES,
     SUPPORTED_THEME_PREFERENCES,
@@ -85,23 +85,25 @@ from fastapi.responses import (
 )
 from fastapi.templating import Jinja2Templates
 from html.parser import HTMLParser
+from pathlib import Path
 from markupsafe import (
     Markup,
     escape,
 )
-from sqlalchemy import and_, not_, or_, select
+from sqlalchemy import and_, delete, not_, or_, select, update
 from sqlalchemy.orm import (
     Session,
     joinedload,
     selectinload,
 )
 from urllib.parse import (
+    urlencode,
     urljoin,
     urlparse,
 )
 
 
-templates = Jinja2Templates(directory="app/templates")
+templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 
 SYNTAX_OPTIONS = [
     ("auto", "Auto detect"),
@@ -219,27 +221,81 @@ ACCOUNT_NOTICE_KEYS = {
     "note_tags_updated": "notice.note_tags_updated",
     "settings_updated": "notice.settings_updated",
     "import_completed": "notice.import_completed",
+    "password_updated": "notice.password_updated",
 }
 
 _rate_limit_store: dict[str, list[float]] = defaultdict(list)
+
+_rate_limit_windows: dict[str, float] = {}
+
+_rate_limit_checks = 0
+
+_RATE_LIMIT_PRUNE_INTERVAL = 128
 
 RATE_LIMIT_WINDOW = 60.0
 
 RATE_LIMIT_MAX = 30
 
+class CSRFError(Exception):
+    """Raised when a state-changing form fails CSRF validation."""
+
+
 def _check_rate_limit(key: str, *, limit: int = RATE_LIMIT_MAX, window: float = RATE_LIMIT_WINDOW) -> bool:
+    global _rate_limit_checks
     now = time.time()
-    timestamps = _rate_limit_store[key]
-    _rate_limit_store[key] = [t for t in timestamps if now - t < window]
-    if len(_rate_limit_store[key]) >= limit:
+    _rate_limit_windows[key] = window
+    timestamps = [t for t in _rate_limit_store.get(key, ()) if now - t < window]
+    if len(timestamps) >= limit:
+        _rate_limit_store[key] = timestamps
         return False
-    _rate_limit_store[key].append(now)
+    timestamps.append(now)
+    _rate_limit_store[key] = timestamps
+    _rate_limit_checks += 1
+    if _rate_limit_checks % _RATE_LIMIT_PRUNE_INTERVAL == 0:
+        _prune_stale_rate_limits(now)
     return True
+
+
+def _prune_stale_rate_limits(now: float | None = None) -> int:
+    reference = time.time() if now is None else now
+    removed = 0
+    for key in list(_rate_limit_store.keys()):
+        window = _rate_limit_windows.get(key, RATE_LIMIT_WINDOW)
+        timestamps = _rate_limit_store.get(key) or []
+        fresh = [t for t in timestamps if reference - t < window]
+        if not fresh:
+            _rate_limit_store.pop(key, None)
+            _rate_limit_windows.pop(key, None)
+            removed += 1
+        elif len(fresh) != len(timestamps):
+            _rate_limit_store[key] = fresh
+    for key in list(_rate_limit_windows.keys()):
+        if key not in _rate_limit_store:
+            _rate_limit_windows.pop(key, None)
+    return removed
+
+
+def _client_ip(request: Request) -> str:
+    client = request.client
+    return client.host if client is not None and client.host else "unknown"
+
+
+def _wants_json_error(request: Request) -> bool:
+    if request.url.path.startswith("/api/"):
+        return True
+    accept = request.headers.get("accept", "").lower()
+    if "application/json" in accept:
+        return True
+    content_type = request.headers.get("content-type", "").lower()
+    if content_type.startswith("application/json"):
+        return True
+    return request.headers.get("x-requested-with", "").lower() == "xmlhttprequest"
+
 
 def _assert_csrf(request: Request, form_token: str) -> None:
     cookie_token = request.cookies.get("csrf_token", "")
     if not cookie_token or not form_token or not hmac.compare_digest(cookie_token, form_token):
-        raise HTTPException(status_code=403, detail="CSRF validation failed")
+        raise CSRFError()
 
 def _base_context(request: Request, settings: Settings, current_user: User | None = None, **extra):
     language = _resolve_language(request, current_user)
@@ -271,6 +327,62 @@ def _base_context(request: Request, settings: Settings, current_user: User | Non
         "t": t,
         **extra,
     }
+
+
+def _valid_host_header(value: str | None) -> str | None:
+    if not value:
+        return None
+    cleaned = value.strip()
+    if not HOST_HEADER_RE.fullmatch(cleaned):
+        return None
+    return cleaned
+
+
+def _public_origin(request: Request, settings: Settings | None = None) -> str:
+    resolved_settings = settings or getattr(request.state, "settings", None) or get_settings()
+    if resolved_settings.public_base_url:
+        return resolved_settings.public_base_url
+    host = _valid_host_header(request.headers.get("host"))
+    if not host:
+        return ""
+    scheme = "https" if request.url.scheme == "https" else "http"
+    return f"{scheme}://{host}"
+
+
+def _public_url(request: Request, settings: Settings | None, path: str) -> str:
+    if not path.startswith("/"):
+        path = f"/{path}"
+    origin = _public_origin(request, settings)
+    return f"{origin}{path}" if origin else path
+
+
+def _is_https_request(request: Request) -> bool:
+    return request.url.scheme == "https"
+
+
+def _render_error_page(
+    request: Request,
+    settings: Settings,
+    *,
+    status_code: int,
+    title_key: str,
+    message_key: str,
+) -> HTMLResponse:
+    language = _resolve_language(request)
+    title = translate(language, title_key)
+    return templates.TemplateResponse(
+        request=request,
+        name="error.html",
+        context=_base_context(
+            request,
+            settings,
+            title=title,
+            current_user=None,
+            error_message=translate(language, message_key),
+        ),
+        status_code=status_code,
+    )
+
 
 def _resolve_effective_syntax(content: str, syntax: str, mode: str) -> str:
     if syntax != "auto":
@@ -578,8 +690,10 @@ def _current_user(request: Request, session: Session, settings: Settings) -> Use
         return getattr(request.state, "current_user", None)
 
     token = request.cookies.get(AUTH_COOKIE_NAME)
-    user_id = read_session_token(token, settings.secret_salt)
-    user = session.get(User, user_id) if user_id else None
+    session_token = read_session_token(token, settings.secret_salt)
+    user = session.get(User, session_token.user_id) if session_token else None
+    if user is not None and (user.session_version or 0) != session_token.session_version:
+        user = None
     request.state.current_user = user
     request.state.current_user_loaded = True
     return user
@@ -594,33 +708,44 @@ def _resolve_theme_preference(request: Request, current_user: User | None = None
         return normalize_theme_preference(getattr(current_user, "theme_preference", None))
     return normalize_theme_preference(request.cookies.get(THEME_COOKIE_NAME))
 
-def _set_preference_cookies(response: Response, user: User) -> None:
+def _set_preference_cookies(response: Response, user: User, request: Request) -> None:
+    secure = _is_https_request(request)
     response.set_cookie(
         LANGUAGE_COOKIE_NAME,
         normalize_language(user.preferred_language),
         max_age=60 * 60 * 24 * 365,
+        secure=secure,
         samesite="lax",
     )
     response.set_cookie(
         THEME_COOKIE_NAME,
         normalize_theme_preference(user.theme_preference),
         max_age=60 * 60 * 24 * 365,
+        secure=secure,
         samesite="lax",
     )
 
-def _set_auth_cookie(response: RedirectResponse, user_id: int, settings: Settings) -> None:
-    is_https = response.headers.get("location", "").startswith("https") if "location" in response.headers else False
+def _set_auth_cookie(response: Response, user: User, settings: Settings, request: Request) -> None:
     response.set_cookie(
         AUTH_COOKIE_NAME,
-        create_session_token(user_id, settings.secret_salt),
+        create_session_token(
+            user.id,
+            settings.secret_salt,
+            session_version=user.session_version or 0,
+        ),
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
-        secure=False,
+        secure=_is_https_request(request),
         samesite="lax",
     )
 
-def _clear_auth_cookie(response: RedirectResponse) -> None:
-    response.delete_cookie(AUTH_COOKIE_NAME, httponly=True, samesite="lax")
+def _clear_auth_cookie(response: Response, request: Request) -> None:
+    response.delete_cookie(
+        AUTH_COOKIE_NAME,
+        httponly=True,
+        secure=_is_https_request(request),
+        samesite="lax",
+    )
 
 def _normalize_username(value: str) -> str:
     return value.strip().lower()
@@ -686,6 +811,9 @@ def _render_account_page(
     import_form: dict[str, str] | None = None,
     import_error: str | None = None,
     imported_count: int | None = None,
+    password_error: str | None = None,
+    account_delete_error: str | None = None,
+    status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     language = _resolve_language(request, current_user)
     tr = lambda key, **kwargs: translate(language, key, **kwargs)
@@ -730,8 +858,8 @@ def _render_account_page(
         if membership.paste is not None and membership.paste.owner_id != current_user.id
     ]
 
-    owned_items = _profile_items(request, owned_pastes, current_user, shared=False, language=language)
-    shared_items = _profile_items(request, shared_pastes, current_user, shared=True, language=language)
+    owned_items = _profile_items(request, owned_pastes, current_user, shared=False, language=language, settings=settings)
+    shared_items = _profile_items(request, shared_pastes, current_user, shared=True, language=language, settings=settings)
     saved_items = [item for item in owned_items if item.get("preview_kind") != "link"]
     short_link_items = [item for item in owned_items if item.get("preview_kind") == "link"]
     bookmark_items = _bookmark_items(
@@ -916,7 +1044,10 @@ def _render_account_page(
             pygments_theme_previews=_pygments_preview_blocks(),
             import_form_values=import_form_values,
             import_error=import_error,
+            password_error=password_error,
+            account_delete_error=account_delete_error,
         ),
+        status_code=status_code,
     )
 
 def _bookmark_form_state(
@@ -1330,31 +1461,31 @@ def _build_account_redirect_url(
     deleted: str | None = None,
     updated_tags: str | None = None,
 ) -> str:
-    url = request.url_for("account").include_query_params(tab=_normalize_account_tab(tab))
+    params: list[tuple[str, str]] = [("tab", _normalize_account_tab(tab))]
     if tag:
-        url = url.include_query_params(tag=tag)
+        params.append(("tag", tag))
     normalized_search = _normalize_account_search(search_query)
     if normalized_search:
-        url = url.include_query_params(q=normalized_search)
+        params.append(("q", normalized_search))
     normalized_created = _normalize_account_date(created)
     if normalized_created is not None:
-        url = url.include_query_params(created=normalized_created.isoformat())
+        params.append(("created", normalized_created.isoformat()))
     normalized_month = _normalize_account_month(month, fallback=normalized_created)
     if month is not None:
-        url = url.include_query_params(month=normalized_month.strftime("%Y-%m"))
+        params.append(("month", normalized_month.strftime("%Y-%m")))
     if notice in ACCOUNT_NOTICE_KEYS:
-        url = url.include_query_params(notice=notice)
+        params.append(("notice", notice))
     if bookmark_edit is not None:
-        url = url.include_query_params(bookmark_edit=bookmark_edit)
+        params.append(("bookmark_edit", str(bookmark_edit)))
     if note_edit is not None:
-        url = url.include_query_params(note_edit=note_edit)
+        params.append(("note_edit", str(note_edit)))
     deleted_slug = normalize_slug(deleted or "")
     if deleted_slug:
-        url = url.include_query_params(deleted=deleted_slug)
+        params.append(("deleted", deleted_slug))
     updated_slug = normalize_slug(updated_tags or "")
     if updated_slug:
-        url = url.include_query_params(updated_tags=updated_slug)
-    return str(url)
+        params.append(("updated_tags", updated_slug))
+    return f"{request.url_for('account').path}?{urlencode(params)}"
 
 def _profile_items(
     request: Request,
@@ -1363,22 +1494,23 @@ def _profile_items(
     *,
     shared: bool,
     language: str,
+    settings: Settings | None = None,
 ) -> list[dict[str, object]]:
-    origin = str(request.base_url).rstrip("/")
     items: list[dict[str, object]] = []
     for paste in pastes:
         resolved_syntax = _profile_resolved_syntax(paste)
-        share_edit_url = origin + request.url_for("edit_paste_form", slug=paste.slug).path
-        share_edit_url = f"{share_edit_url}?key={paste.edit_key}"
+        edit_path = request.url_for("edit_paste_form", slug=paste.slug).path
+        share_edit_url = _public_url(request, settings, edit_path)
+        share_edit_url = f"{share_edit_url}?{urlencode({'key': paste.edit_key})}"
         items.append(
             {
                 "paste": paste,
                 "tags": _paste_tags(paste),
                 "created_at": paste.created_at,
                 "created_date": _item_created_date(paste.created_at),
-                "public_url": origin + request.url_for("view_paste", slug=paste.slug).path,
-                "raw_url": origin + request.url_for("raw_paste", slug=paste.slug).path,
-                "edit_url": request.url_for("edit_paste_form", slug=paste.slug).path,
+                "public_url": _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
+                "raw_url": _public_url(request, settings, request.url_for("raw_paste", slug=paste.slug).path),
+                "edit_url": edit_path,
                 "share_edit_url": share_edit_url,
                 "changes_url": request.url_for("revisions_page", slug=paste.slug).path,
                 "preview_kind": _profile_preview_kind(paste, resolved_syntax),
@@ -1642,17 +1774,23 @@ def _split_note_link_trailing_punctuation(value: str) -> tuple[str, str]:
 
     return trimmed or value, "".join(reversed(trailing_chars))
 
-def _resolve_short_link_title(title: str | None, url: str, is_url: bool) -> str | None:
+def _resolve_short_link_title(
+    title: str | None,
+    url: str,
+    is_url: bool,
+    *,
+    allow_fetch: bool = True,
+) -> str | None:
     if title or not is_url:
         return title
-    return _short_link_site_title(url)
+    return _short_link_site_title(url, allow_fetch=allow_fetch)
 
-def _short_link_site_title(url: str) -> str | None:
+def _short_link_site_title(url: str, *, allow_fetch: bool = True) -> str | None:
     parsed = urlparse(url.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return None
 
-    page_title = _fetch_short_link_page_title(url, parsed)
+    page_title = _fetch_short_link_page_title(url, parsed) if allow_fetch else None
     if page_title:
         return page_title[:120]
 
@@ -2118,7 +2256,7 @@ def _can_user_delete_paste(paste: Paste, user: User | None) -> bool:
 def _changes_url(request: Request, paste: Paste, current_user: User | None, key: str | None = None) -> str:
     url = request.url_for("revisions_page", slug=paste.slug).path
     if key and not _can_user_edit_paste(paste, current_user):
-        return f"{url}?key={key}"
+        return f"{url}?{urlencode({'key': key})}"
     return url
 
 def _revision_snapshot_url(
@@ -2130,7 +2268,7 @@ def _revision_snapshot_url(
 ) -> str:
     url = request.url_for("revision_view", slug=paste.slug, revision_number=revision_number).path
     if key and not _can_user_edit_paste(paste, current_user):
-        return f"{url}?key={key}"
+        return f"{url}?{urlencode({'key': key})}"
     return url
 
 def _revision_compare_url(
@@ -2142,19 +2280,20 @@ def _revision_compare_url(
 ) -> str:
     url = request.url_for("revision_compare", slug=paste.slug, revision_number=revision_number).path
     if key and not _can_user_edit_paste(paste, current_user):
-        return f"{url}?key={key}"
+        return f"{url}?{urlencode({'key': key})}"
     return url
 
 def _edit_url(request: Request, paste: Paste, current_user: User | None, key: str | None = None) -> str:
     url = request.url_for("edit_paste_form", slug=paste.slug).path
     if key and not _can_user_edit_paste(paste, current_user):
-        return f"{url}?key={key}"
+        return f"{url}?{urlencode({'key': key})}"
     return url
 
 def _history_items(
     request: Request,
     session: Session,
     current_slug: str | None = None,
+    settings: Settings | None = None,
 ) -> list[dict[str, object]]:
     entries = _read_history_cookie(request)
     slugs = [entry["slug"] for entry in entries]
@@ -2163,7 +2302,6 @@ def _history_items(
 
     pastes = session.scalars(select(Paste).where(Paste.slug.in_(slugs))).all()
     paste_map = {paste.slug: paste for paste in pastes}
-    origin = str(request.base_url).rstrip("/")
     items: list[dict[str, object]] = []
 
     for entry in entries:
@@ -2171,9 +2309,10 @@ def _history_items(
         if paste is None:
             continue
 
-        edit_url = origin + request.url_for("edit_paste_form", slug=paste.slug).path
-        edit_url = f"{edit_url}?key={entry['key']}"
-        public_url = origin + request.url_for("view_paste", slug=paste.slug).path
+        edit_path = request.url_for("edit_paste_form", slug=paste.slug).path
+        edit_url = _public_url(request, settings, edit_path)
+        edit_url = f"{edit_url}?{urlencode({'key': entry['key']})}"
+        public_url = _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path)
         items.append(
             {
                 "paste": paste,
@@ -2215,9 +2354,15 @@ def _read_history_cookie(request: Request) -> list[dict[str, str]]:
 
     return entries
 
-def _write_history_cookie(response: RedirectResponse, entries: list[dict[str, str]]) -> None:
+def _write_history_cookie(response: Response, request: Request, entries: list[dict[str, str]]) -> None:
+    secure = _is_https_request(request)
     if not entries:
-        response.delete_cookie(HISTORY_COOKIE_NAME, httponly=True, samesite="lax")
+        response.delete_cookie(
+            HISTORY_COOKIE_NAME,
+            httponly=True,
+            secure=secure,
+            samesite="lax",
+        )
         return
 
     serialized = json.dumps(entries[:HISTORY_LIMIT], separators=(",", ":")).encode("utf-8")
@@ -2227,11 +2372,15 @@ def _write_history_cookie(response: RedirectResponse, entries: list[dict[str, st
         encoded,
         max_age=60 * 60 * 24 * 365,
         httponly=True,
+        secure=secure,
         samesite="lax",
     )
 
+def _clear_history_cookie(response: Response, request: Request) -> None:
+    _write_history_cookie(response, request, [])
+
 def _set_history_cookie(
-    response: RedirectResponse,
+    response: Response,
     request: Request,
     slug: str,
     edit_key: str,
@@ -2243,11 +2392,11 @@ def _set_history_cookie(
         if entry["slug"] not in {slug, previous_slug}
     ]
     updated_entries.insert(0, {"slug": slug, "key": edit_key})
-    _write_history_cookie(response, updated_entries)
+    _write_history_cookie(response, request, updated_entries)
 
-def _remove_history_slug(response: RedirectResponse, request: Request, slug: str) -> None:
+def _remove_history_slug(response: Response, request: Request, slug: str) -> None:
     updated_entries = [entry for entry in _read_history_cookie(request) if entry["slug"] != slug]
-    _write_history_cookie(response, updated_entries)
+    _write_history_cookie(response, request, updated_entries)
 
 def _claim_slug(session: Session, settings: Settings, custom_slug: str) -> str | None:
     normalized = normalize_slug(custom_slug)
@@ -2339,8 +2488,13 @@ def _get_revision_or_404(session: Session, paste_id: int, revision_number: int) 
         raise HTTPException(status_code=404, detail="Revision not found")
     return revision
 
+def _edit_key_matches(paste: Paste, key: str | None) -> bool:
+    if not key or not paste.edit_key:
+        return False
+    return hmac.compare_digest(key, paste.edit_key)
+
 def _assert_can_edit_paste(paste: Paste, key: str | None, current_user: User | None) -> None:
-    if key and key == paste.edit_key:
+    if _edit_key_matches(paste, key):
         return
     if _can_user_edit_paste(paste, current_user):
         return
@@ -2352,7 +2506,7 @@ def _maybe_attach_collaborator(
     current_user: User | None,
     key: str | None,
 ) -> bool:
-    if current_user is None or not key or key != paste.edit_key:
+    if current_user is None or not _edit_key_matches(paste, key):
         return False
     if _is_owned_by_user(paste, current_user) or _is_collaborator_for_user(paste, current_user):
         return False
@@ -2361,6 +2515,20 @@ def _maybe_attach_collaborator(
     session.commit()
     session.refresh(paste)
     return True
+
+def _delete_user_account(session: Session, user: User) -> None:
+    owned_pastes = session.scalars(select(Paste).where(Paste.owner_id == user.id)).all()
+    for paste in owned_pastes:
+        session.delete(paste)
+    session.flush()
+    session.execute(update(Paste).where(Paste.creator_id == user.id).values(creator_id=None))
+    session.execute(update(Paste).where(Paste.last_editor_id == user.id).values(last_editor_id=None))
+    session.execute(update(PasteRevision).where(PasteRevision.editor_id == user.id).values(editor_id=None))
+    session.execute(delete(PasteCollaborator).where(PasteCollaborator.user_id == user.id))
+    session.execute(delete(Bookmark).where(Bookmark.user_id == user.id))
+    session.execute(delete(Note).where(Note.user_id == user.id))
+    session.delete(user)
+    session.commit()
 
 def _record_revision(session: Session, paste: Paste, editor: User | None, *, event: str) -> None:
     latest_revision_number = session.scalar(
@@ -2396,6 +2564,7 @@ def _home_with_error(
     validation_issue: ValidationIssue | None = None,
     requested_syntax: str | None = None,
     expires: str = "never",
+    status_code: int = status.HTTP_400_BAD_REQUEST,
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
     return templates.TemplateResponse(
@@ -2418,9 +2587,9 @@ def _home_with_error(
             },
             error=error,
             validation_error=_serialize_validation_issue(validation_issue),
-            history_items=_history_items(request, session),
+            history_items=_history_items(request, session, settings=settings),
         ),
-        status_code=status.HTTP_400_BAD_REQUEST,
+        status_code=status_code,
     )
 
 def _edit_with_error(
@@ -2438,6 +2607,7 @@ def _edit_with_error(
     mode: str,
     validation_issue: ValidationIssue | None = None,
     requested_syntax: str | None = None,
+    status_code: int = status.HTTP_400_BAD_REQUEST,
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
     return templates.TemplateResponse(
@@ -2463,9 +2633,9 @@ def _edit_with_error(
             },
             error=error,
             validation_error=_serialize_validation_issue(validation_issue),
-            history_items=_history_items(request, session, current_slug=paste.slug),
+            history_items=_history_items(request, session, current_slug=paste.slug, settings=settings),
         ),
-        status_code=status.HTTP_400_BAD_REQUEST,
+        status_code=status_code,
     )
 
 def _serialize_validation_issue(issue: ValidationIssue | None) -> dict[str, int | None] | None:

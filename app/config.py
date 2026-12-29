@@ -2,12 +2,20 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import secrets
 from dataclasses import dataclass
 from functools import lru_cache
+from urllib.parse import urlparse
 
 
 logger = logging.getLogger(__name__)
+
+HOST_HEADER_RE = re.compile(
+    r"^(?:(?:[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.)*"
+    r"[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?\.?|\[[0-9A-Fa-f:.]+\])"
+    r"(?::\d{1,5})?$"
+)
 
 INSECURE_SECRET_SALTS = frozenset(
     {
@@ -32,6 +40,47 @@ class Settings:
     secret_salt: str
     max_content_size: int
     reserved_slugs: frozenset[str]
+    environment: str = "development"
+    enable_api_docs: bool = True
+    public_base_url: str | None = None
+
+
+PUBLIC_BASE_URL_HELP = "Set PUBLIC_BASE_URL to an absolute http(s) URL, e.g. https://rivulet.example.com"
+
+
+def _normalize_public_base_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise RuntimeError(f"PUBLIC_BASE_URL is invalid. {PUBLIC_BASE_URL_HELP}")
+    if parsed.username is not None or parsed.password is not None:
+        raise RuntimeError(f"PUBLIC_BASE_URL must not contain credentials. {PUBLIC_BASE_URL_HELP}")
+    if parsed.query or parsed.fragment or parsed.path not in {"", "/"}:
+        raise RuntimeError(f"PUBLIC_BASE_URL must not include a path, query or fragment. {PUBLIC_BASE_URL_HELP}")
+    try:
+        parsed.netloc.encode("ascii")
+    except UnicodeEncodeError as exc:
+        raise RuntimeError(f"PUBLIC_BASE_URL host must be ASCII. {PUBLIC_BASE_URL_HELP}") from exc
+    if not HOST_HEADER_RE.fullmatch(parsed.netloc):
+        raise RuntimeError(f"PUBLIC_BASE_URL has an invalid host. {PUBLIC_BASE_URL_HELP}")
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def _parse_bool_env(value: str | None) -> bool | None:
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if not normalized:
+        return None
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise RuntimeError("ENABLE_API_DOCS must be a boolean value (1/0, true/false).")
 
 
 @lru_cache(maxsize=1)
@@ -49,9 +98,13 @@ def get_settings() -> Settings:
             "openapi.json",
             "publish",
             "raw",
+            "redoc",
             "register",
+            "revisions",
+            "search",
             "static",
             "success",
+            "toggle",
         }
     )
     environment = (os.getenv("ENVIRONMENT") or "development").strip().lower() or "development"
@@ -71,6 +124,10 @@ def get_settings() -> Settings:
             raise RuntimeError(f"SECRET_SALT must be set to a unique random value. {SECRET_SALT_HELP}")
         secret_salt = raw_secret_salt
 
+    enable_docs_override = _parse_bool_env(os.getenv("ENABLE_API_DOCS"))
+    enable_api_docs = (environment != "production") if enable_docs_override is None else enable_docs_override
+    public_base_url = _normalize_public_base_url(os.getenv("PUBLIC_BASE_URL"))
+
     return Settings(
         site_name=os.getenv("SITE_NAME", "Rivulet Bin"),
         tagline=os.getenv(
@@ -81,4 +138,7 @@ def get_settings() -> Settings:
         secret_salt=secret_salt,
         max_content_size=int(os.getenv("MAX_CONTENT_SIZE", "200000")),
         reserved_slugs=reserved_slugs,
+        environment=environment,
+        enable_api_docs=enable_api_docs,
+        public_base_url=public_base_url,
     )

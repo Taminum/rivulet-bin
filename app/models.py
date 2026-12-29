@@ -14,6 +14,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     preferred_language: Mapped[str] = mapped_column(String(5), default="en")
     theme_preference: Mapped[str] = mapped_column(String(16), default="dark")
     pygments_theme: Mapped[str] = mapped_column(String(40), default="rivulet")

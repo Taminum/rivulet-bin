@@ -46,8 +46,11 @@ def _ensure_runtime_schema() -> None:
                 connection.execute(text("ALTER TABLE users ADD COLUMN preferred_language TEXT DEFAULT 'en'"))
             if "theme_preference" not in user_columns:
                 connection.execute(text("ALTER TABLE users ADD COLUMN theme_preference TEXT DEFAULT 'dark'"))
+            if "session_version" not in user_columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN session_version INTEGER DEFAULT 0"))
             connection.execute(text("UPDATE users SET preferred_language = 'en' WHERE preferred_language IS NULL"))
             connection.execute(text("UPDATE users SET theme_preference = 'dark' WHERE theme_preference IS NULL"))
+            connection.execute(text("UPDATE users SET session_version = 0 WHERE session_version IS NULL"))
         return
 
     paste_columns = {column["name"] for column in inspector.get_columns("pastes")}
@@ -58,9 +61,12 @@ def _ensure_runtime_schema() -> None:
             connection.execute(text("ALTER TABLE users ADD COLUMN theme_preference TEXT DEFAULT 'dark'"))
         if "pygments_theme" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN pygments_theme TEXT DEFAULT 'rivulet'"))
+        if "session_version" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN session_version INTEGER DEFAULT 0"))
         connection.execute(text("UPDATE users SET preferred_language = 'en' WHERE preferred_language IS NULL"))
         connection.execute(text("UPDATE users SET theme_preference = 'dark' WHERE theme_preference IS NULL"))
         connection.execute(text("UPDATE users SET pygments_theme = 'rivulet' WHERE pygments_theme IS NULL"))
+        connection.execute(text("UPDATE users SET session_version = 0 WHERE session_version IS NULL"))
         if "tags_json" not in paste_columns:
             connection.execute(text("ALTER TABLE pastes ADD COLUMN tags_json TEXT DEFAULT '[]'"))
         if "owner_id" not in paste_columns:

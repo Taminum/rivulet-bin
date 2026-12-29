@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ title }} | {{ site_name }}</title>
     <meta name="description" content="{{ tagline }}">
-    <link rel="icon" type="image/svg+xml" href="{{ request.url_for('static', path='/brand-owl.svg') }}">
+    <link rel="icon" type="image/svg+xml" href="/static/brand-owl.svg">
     <link rel="manifest" href="/static/manifest.json">
     <meta name="theme-color" content="#08090a">
     <script>
@@ -19,12 +19,12 @@
             window.RIVULET_UI = {{ client_texts | tojson }};
         })();
     </script>
-    <link rel="preload" href="{{ request.url_for('static', path='/vendor/inter/inter-400-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
-    <link rel="preload" href="{{ request.url_for('static', path='/vendor/inter/inter-500-latin.woff2') }}" as="font" type="font/woff2" crossorigin>
-    <link rel="stylesheet" href="{{ request.url_for('static', path='/vendor/inter/inter.css') }}?v={{ asset_version }}">
-    <link rel="stylesheet" href="{{ request.url_for('static', path='/vendor/codemirror/codemirror.min.css') }}?v={{ asset_version }}">
-    <link rel="stylesheet" href="{{ request.url_for('static', path='/vendor/codemirror/addon/fold/foldgutter.min.css') }}?v={{ asset_version }}">
-    <link rel="stylesheet" href="{{ request.url_for('static', path='/styles.css') }}?v={{ asset_version }}">
+    <link rel="preload" href="/static/vendor/inter/inter-400-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="/static/vendor/inter/inter-500-latin.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="/static/vendor/inter/inter.css?v={{ asset_version }}">
+    <link rel="stylesheet" href="/static/vendor/codemirror/codemirror.min.css?v={{ asset_version }}">
+    <link rel="stylesheet" href="/static/vendor/codemirror/addon/fold/foldgutter.min.css?v={{ asset_version }}">
+    <link rel="stylesheet" href="/static/styles.css?v={{ asset_version }}">
 </head>
 <body class="app-body {% block body_class %}{% endblock %}">
     <header class="site-header">
@@ -32,7 +32,7 @@
             <div class="topbar-left">
                 <a class="brand" href="/">
                     <span class="brand-mark" aria-hidden="true">
-                        <img src="{{ request.url_for('static', path='/brand-owl.svg') }}" alt="" width="28" height="28">
+                        <img src="/static/brand-owl.svg" alt="" width="28" height="28">
                     </span>
                     <span class="brand-copy">
                         <strong>{{ site_name }}</strong>
@@ -49,7 +49,10 @@
                 {% if current_user %}
                 <a class="topbar-account-link" href="/account">@{{ current_user.username }}</a>
                 <a href="/account?tab=settings" {% if request.url.path == '/account' and request.query_params.get('tab') == 'settings' %}class="is-active"{% endif %}>{{ t("account.section_settings") }}</a>
-                <a href="/logout">{{ t("site.logout") }}</a>
+                <form method="post" action="/logout" class="topbar-logout-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <button type="submit" class="nav-button topbar-logout-button">{{ t("site.logout") }}</button>
+                </form>
                 {% else %}
                 <a href="/login">{{ t("site.login") }}</a>
                 <a href="/register">{{ t("site.register") }}</a>
@@ -61,23 +64,23 @@
     <main class="shell page-shell {% block page_shell_class %}{% endblock %}">
         {% block content %}{% endblock %}
     </main>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/codemirror.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/addon/edit/matchbrackets.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/addon/mode/overlay.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/addon/selection/active-line.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/addon/fold/foldcode.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/addon/fold/foldgutter.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/addon/fold/brace-fold.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/addon/fold/indent-fold.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/mode/javascript/javascript.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/mode/yaml/yaml.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/mode/python/python.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/mode/sql/sql.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/mode/xml/xml.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/mode/css/css.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/codemirror/mode/shell/shell.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/vendor/marked/marked.min.js') }}?v={{ asset_version }}" defer></script>
-    <script src="{{ request.url_for('static', path='/app.js') }}?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/codemirror.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/addon/edit/matchbrackets.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/addon/mode/overlay.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/addon/selection/active-line.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/addon/fold/foldcode.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/addon/fold/foldgutter.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/addon/fold/brace-fold.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/addon/fold/indent-fold.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/mode/javascript/javascript.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/mode/yaml/yaml.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/mode/python/python.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/mode/sql/sql.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/mode/xml/xml.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/mode/css/css.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/codemirror/mode/shell/shell.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/vendor/marked/marked.min.js?v={{ asset_version }}" defer></script>
+    <script src="/static/app.js?v={{ asset_version }}" defer></script>
     <script>
         if ("serviceWorker" in navigator) {
             navigator.serviceWorker.register("/static/sw.js");
