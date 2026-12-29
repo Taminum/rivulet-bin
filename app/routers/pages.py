@@ -14,20 +14,31 @@ from app.config import (
 from app.database import get_session
 from app.models import Paste
 from fastapi.responses import HTMLResponse
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.services import (
     VALID_MODE_VALUES,
     VALID_SYNTAX_VALUES,
+    _active_paste_conditions,
     _base_context,
     _current_user,
     _history_items,
+    _purge_expired_pastes,
     templates,
 )
 
 
 router = APIRouter()
+
+LIKE_ESCAPE_CHAR = "!"
+
+def _escape_like(value: str) -> str:
+    return (
+        value.replace(LIKE_ESCAPE_CHAR, LIKE_ESCAPE_CHAR * 2)
+        .replace("%", f"{LIKE_ESCAPE_CHAR}%")
+        .replace("_", f"{LIKE_ESCAPE_CHAR}_")
+    )
 
 
 @router.get("/", response_class=HTMLResponse)
@@ -89,12 +100,17 @@ def search_page(
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
+    _purge_expired_pastes(session)
     results = []
     if q.strip():
-        pattern = f"%{q.strip()}%"
+        pattern = f"%{_escape_like(q.strip())}%"
         pastes = session.scalars(
             select(Paste).where(
-                (Paste.title.ilike(pattern)) | (Paste.content.ilike(pattern))
+                or_(
+                    Paste.title.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+                    Paste.content.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+                ),
+                *_active_paste_conditions(),
             ).order_by(Paste.created_at.desc()).limit(50)
         ).all()
         origin = str(request.base_url).rstrip("/")

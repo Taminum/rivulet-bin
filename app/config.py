@@ -1,8 +1,27 @@
 from __future__ import annotations
 
+import logging
 import os
+import secrets
 from dataclasses import dataclass
 from functools import lru_cache
+
+
+logger = logging.getLogger(__name__)
+
+INSECURE_SECRET_SALTS = frozenset(
+    {
+        "",
+        "change-me",
+        "change-me-before-production",
+        "change-me-in-production",
+        "changeme",
+        "password",
+        "secret",
+    }
+)
+
+SECRET_SALT_HELP = 'Generate one with: python -c "import secrets; print(secrets.token_hex(32))"'
 
 
 @dataclass(frozen=True)
@@ -35,9 +54,22 @@ def get_settings() -> Settings:
             "success",
         }
     )
-    secret_salt = os.getenv("SECRET_SALT", "change-me-in-production")
-    if secret_salt == "change-me-in-production" and os.getenv("ENVIRONMENT", "development") == "production":
-        raise RuntimeError("SECRET_SALT must be set to a unique value in production")
+    environment = (os.getenv("ENVIRONMENT") or "development").strip().lower() or "development"
+    raw_secret_salt = os.getenv("SECRET_SALT")
+    if raw_secret_salt is None:
+        if environment == "production":
+            raise RuntimeError(f"SECRET_SALT must be set in production. {SECRET_SALT_HELP}")
+        secret_salt = secrets.token_hex(32)
+        logger.warning(
+            "SECRET_SALT is not set; using an ephemeral random salt for development. "
+            "Sessions will be invalidated on restart. %s",
+            SECRET_SALT_HELP,
+        )
+    else:
+        normalized_salt = raw_secret_salt.strip().lower()
+        if not normalized_salt or normalized_salt in INSECURE_SECRET_SALTS:
+            raise RuntimeError(f"SECRET_SALT must be set to a unique random value. {SECRET_SALT_HELP}")
+        secret_salt = raw_secret_salt
 
     return Settings(
         site_name=os.getenv("SITE_NAME", "Rivulet Bin"),

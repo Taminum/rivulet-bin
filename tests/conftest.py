@@ -1,0 +1,36 @@
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+
+_DB_PATH = Path(tempfile.mkdtemp(prefix="rivulet-tests-")) / "test.db"
+os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH.as_posix()}"
+os.environ["SECRET_SALT"] = "test-secret-salt-0123456789abcdef0123456789abcdef"
+os.environ["ENVIRONMENT"] = "development"
+
+from fastapi.testclient import TestClient
+
+from app.config import get_settings
+from app.database import Base, engine
+from app.main import app
+from app.services import _rate_limit_store
+
+
+@pytest.fixture(autouse=True)
+def _reset_database():
+    get_settings.cache_clear()
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    _rate_limit_store.clear()
+    yield
+    _rate_limit_store.clear()
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def client():
+    with TestClient(app) as test_client:
+        yield test_client
