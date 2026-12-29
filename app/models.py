@@ -5,6 +5,7 @@ from datetime import datetime
 from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.auth import generate_session_epoch
 from app.database import Base
 
 
@@ -14,6 +15,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    session_epoch: Mapped[str] = mapped_column(String(64), default=generate_session_epoch, nullable=False)
     preferred_language: Mapped[str] = mapped_column(String(5), default="en")
     theme_preference: Mapped[str] = mapped_column(String(16), default="dark")
     pygments_theme: Mapped[str] = mapped_column(String(40), default="rivulet")

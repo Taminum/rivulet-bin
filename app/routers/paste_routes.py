@@ -50,10 +50,14 @@ from app.services import (
     _assert_csrf,
     _base_context,
     _build_content_view,
+    _can_user_delete_paste,
     _can_user_edit_paste,
     _changes_url,
+    _check_rate_limit,
     _claim_slug,
+    _client_ip,
     _current_user,
+    _edit_key_matches,
     _edit_url,
     _edit_with_error,
     _expiry_status_text,
@@ -70,7 +74,10 @@ from app.services import (
     _paste_backlinks,
     _paste_tags,
     _profile_user_label,
+    _public_url,
     _record_revision,
+    _remove_history_slug,
+    _render_error_page,
     _resolve_effective_syntax,
     _resolve_expiry,
     _resolve_language,
@@ -86,6 +93,7 @@ from app.services import (
     _validate_editor_options,
     templates,
 )
+from urllib.parse import urlencode
 from app.rendering import pygments_theme_css
 
 
@@ -130,6 +138,24 @@ def publish(
     title = title.strip()[:120] or None
     normalized_tags = _normalize_tags(tags)
     effective_syntax = "text" if is_encrypted else _resolve_effective_syntax(content, syntax, mode)
+    client_ip = _client_ip(request)
+
+    if not _check_rate_limit(f"publish:{client_ip}", limit=10, window=60.0):
+        return _home_with_error(
+            request,
+            settings,
+            session,
+            translate(current_language, "auth.error_rate_limited"),
+            title or "",
+            tags,
+            content,
+            custom_slug,
+            effective_syntax,
+            mode,
+            requested_syntax=syntax,
+            expires=expires,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
 
     option_error = _validate_editor_options(syntax, mode, current_language)
     if option_error:
@@ -190,7 +216,8 @@ def publish(
             if normalized_url:
                 stripped_content = normalized_url
         is_url, view_mode = decide_view_mode(stripped_content, mode, effective_syntax)
-        title = _resolve_short_link_title(title, stripped_content, is_url)
+        allow_title_fetch = _check_rate_limit(f"title-fetch:{client_ip}", limit=10, window=60.0)
+        title = _resolve_short_link_title(title, stripped_content, is_url, allow_fetch=allow_title_fetch)
         validation_issue = None if is_url else validate_content(content, effective_syntax)
     if validation_issue:
         return _home_with_error(
@@ -252,8 +279,9 @@ def publish(
     _record_revision(session, paste, current_user, event="created")
     session.commit()
 
+    success_url = request.url_for("success_page", slug=paste.slug).path
     response = RedirectResponse(
-        url=request.url_for("success_page", slug=paste.slug).include_query_params(key=paste.edit_key),
+        url=f"{success_url}?{urlencode({'key': paste.edit_key})}",
         status_code=status.HTTP_303_SEE_OTHER,
     )
     _set_history_cookie(response, request, paste.slug, paste.edit_key)
@@ -271,12 +299,11 @@ def success_page(
     paste = _get_paste_or_404(session, slug)
     current_user = _current_user(request, session, settings)
     current_language = _resolve_language(request, current_user)
-    origin = str(request.base_url).rstrip("/")
-    public_url = origin + request.url_for("view_paste", slug=paste.slug).path
-    raw_url = origin + request.url_for("raw_paste", slug=paste.slug).path
-    edit_url = origin + request.url_for("edit_paste_form", slug=paste.slug).path
+    public_url = _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path)
+    raw_url = _public_url(request, settings, request.url_for("raw_paste", slug=paste.slug).path)
+    edit_url = _public_url(request, settings, request.url_for("edit_paste_form", slug=paste.slug).path)
     if key:
-        edit_url = f"{edit_url}?key={key}"
+        edit_url = f"{edit_url}?{urlencode({'key': key})}"
     changes_url = _changes_url(request, paste, current_user, key)
 
     return templates.TemplateResponse(
@@ -293,7 +320,7 @@ def success_page(
             raw_url=raw_url,
             edit_url=edit_url,
             changes_url=changes_url,
-            show_edit=key == paste.edit_key or _can_user_edit_paste(paste, current_user),
+            show_edit=_edit_key_matches(paste, key) or _can_user_edit_paste(paste, current_user),
             updated=bool(updated),
             is_owned_by_current_user=_is_owned_by_user(paste, current_user),
             expiry_text=_expiry_status_text(paste, current_language),
@@ -354,7 +381,7 @@ def edit_paste_form(
                 "mode": paste.view_mode,
             },
             error=None,
-            history_items=_history_items(request, session, current_slug=paste.slug),
+            history_items=_history_items(request, session, current_slug=paste.slug, settings=settings),
         ),
     )
 
@@ -394,6 +421,25 @@ def edit_paste(
     title = title.strip()[:120] or None
     normalized_tags = _normalize_tags(tags)
     effective_syntax = "text" if is_encrypted else _resolve_effective_syntax(content, syntax, mode)
+    client_ip = _client_ip(request)
+
+    if not _check_rate_limit(f"edit:{client_ip}", limit=20, window=60.0):
+        return _edit_with_error(
+            request,
+            settings,
+            session,
+            paste,
+            key,
+            translate(current_language, "auth.error_rate_limited"),
+            title or "",
+            tags,
+            content,
+            custom_slug,
+            effective_syntax,
+            mode,
+            requested_syntax=syntax,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
 
     option_error = _validate_editor_options(syntax, mode, current_language)
     if option_error:
@@ -457,7 +503,8 @@ def edit_paste(
             if normalized_url:
                 stripped_content = normalized_url
         is_url, view_mode = decide_view_mode(stripped_content, mode, effective_syntax)
-        title = _resolve_short_link_title(title, stripped_content, is_url)
+        allow_title_fetch = _check_rate_limit(f"title-fetch:{client_ip}", limit=10, window=60.0)
+        title = _resolve_short_link_title(title, stripped_content, is_url, allow_fetch=allow_title_fetch)
         validation_issue = None if is_url else validate_content(content, effective_syntax)
     if validation_issue:
         return _edit_with_error(
@@ -504,8 +551,6 @@ def edit_paste(
     paste.syntax = effective_syntax
     paste.view_mode = view_mode
     paste.is_url = is_url
-    if current_user and (paste.owner_id is None or paste.owner_id == current_user.id):
-        paste.owner_id = current_user.id
     paste.last_editor_id = current_user.id if current_user else None
     paste.updated_at = datetime.now(timezone.utc)
     session.add(paste)
@@ -516,9 +561,36 @@ def edit_paste(
     _record_revision(session, paste, current_user, event="saved")
     session.commit()
 
-    redirect_target = request.url_for("success_page", slug=paste.slug).include_query_params(key=key, updated=1)
+    success_url = request.url_for("success_page", slug=paste.slug).path
+    redirect_target = f"{success_url}?{urlencode({'key': key, 'updated': 1})}"
     response = RedirectResponse(url=redirect_target, status_code=status.HTTP_303_SEE_OTHER)
-    _set_history_cookie(response, request, paste.slug, key, previous_slug=previous_slug)
+    history_key = key or (paste.edit_key if _can_user_edit_paste(paste, current_user) else "")
+    if history_key:
+        _set_history_cookie(response, request, paste.slug, history_key, previous_slug=previous_slug)
+    elif previous_slug and previous_slug != paste.slug:
+        _remove_history_slug(response, request, previous_slug)
+    return response
+
+@router.post("/edit/{slug}/delete")
+def delete_paste_with_key(
+    slug: str,
+    request: Request,
+    key: str = Form(default=""),
+    csrf_token: str = Form(default=""),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> RedirectResponse:
+    _assert_csrf(request, csrf_token)
+    paste = _get_paste_or_404(session, slug)
+    current_user = _current_user(request, session, settings)
+    if not _edit_key_matches(paste, key) and not _can_user_delete_paste(paste, current_user):
+        raise HTTPException(status_code=403, detail="You can only delete your own paste")
+
+    deleted_slug = paste.slug
+    session.delete(paste)
+    session.commit()
+    response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
+    _remove_history_slug(response, request, deleted_slug)
     return response
 
 @router.get("/revisions/{slug}", response_class=HTMLResponse, name="revisions_page")
@@ -648,7 +720,20 @@ def revision_view(
     )
 
 @router.get("/raw/{slug}/pdf")
-def export_pdf(slug: str, session: Session = Depends(get_session)):
+def export_pdf(
+    slug: str,
+    request: Request,
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+):
+    if not _check_rate_limit(f"pdf:{_client_ip(request)}", limit=10, window=60.0):
+        return _render_error_page(
+            request,
+            settings,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            title_key="error.rate_limited_title",
+            message_key="error.rate_limited_message",
+        )
     paste = _get_paste_or_404(session, slug)
     if _is_paste_expired(paste):
         raise HTTPException(status_code=404, detail="Paste not found or expired")

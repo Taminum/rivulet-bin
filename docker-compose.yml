@@ -10,11 +10,15 @@ services:
       - --port
       - "15212"
       - --proxy-headers
+      - --forwarded-allow-ips
+      - ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     env_file:
       - .env
     environment:
       ENVIRONMENT: production
       SECRET_SALT: ${SECRET_SALT:?Set SECRET_SALT in .env to a random value (see README)}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ENABLE_API_DOCS: ${ENABLE_API_DOCS:-0}
     ports:
       - "15212:15212"
     depends_on:

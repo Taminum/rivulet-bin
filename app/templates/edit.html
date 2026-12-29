@@ -37,6 +37,11 @@
 {% endblock %}
 
 {% block topbar_actions %}
+<form method="post" action="/edit/{{ paste.slug }}/delete" class="editor-delete-form" data-delete-form data-delete-label="{{ paste.title or paste.slug }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="key" value="{{ key }}">
+    <button type="submit" class="button danger" title="{{ t('common.delete') }}">{{ t("common.delete") }}</button>
+</form>
 <button type="button" class="nav-button" data-history-open title="{{ t('site.recent') }} (Ctrl+Shift+H)">{{ t("site.recent") }}</button>
 {% if not paste.is_encrypted %}
 <button type="button" class="nav-button" data-sticker-open title="{{ t('sticker.panel_title') }}">{{ t("sticker.panel_title") }}</button>

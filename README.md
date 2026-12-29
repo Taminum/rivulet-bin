@@ -35,6 +35,14 @@ Compose starts the app with `ENVIRONMENT=production`. The app refuses to start i
 
 Then open [http://localhost:15212](http://localhost:15212).
 
+### Reverse proxy and production settings
+
+- `FORWARDED_ALLOW_IPS` (Compose default `127.0.0.1`): comma-separated reverse proxy IPs/CIDRs trusted by Uvicorn for `X-Forwarded-Proto`/`X-Forwarded-For`. Set it to your proxy address when the proxy runs in another container; never use `*` on an untrusted network. Without it, every client behind a proxy shares one IP for rate limits and HTTPS detection.
+- `PUBLIC_BASE_URL` (optional, e.g. `https://rivulet.example.com`): public origin for generated absolute links (success page, share links, history, search) and `Secure` cookie detection. Recommended in production behind a proxy; when unset the app validates the `Host` header syntax and rejects malformed values.
+- `ENABLE_API_DOCS`: `/docs`, `/redoc` and `/openapi.json` are off when `ENVIRONMENT=production` by default; set `ENABLE_API_DOCS=1` to expose them deliberately.
+
+Rate limits are in-memory per process, so run a single Uvicorn worker (the default in the Dockerfile and Compose). See [docs/security.md](docs/security.md) for the cookie/session policy, edit/delete/claim rights matrix, account deletion behavior and rate-limit table.
+
 ## Local run
 
 Requires Python 3.11.
@@ -103,5 +111,10 @@ You can rebrand the service with environment variables:
 - `SITE_TAGLINE`
 - `SECRET_SALT` - required in production; must be a unique random value (generate with `python -c "import secrets; print(secrets.token_hex(32))"`). The app refuses to start with an empty or known placeholder value.
 - `ENVIRONMENT` - set to `production` in Docker Compose; local runs default to `development`, where an unset `SECRET_SALT` falls back to an ephemeral random salt with a warning.
+- `PUBLIC_BASE_URL` - optional absolute public http(s) URL used for generated links and Secure cookies.
+- `ENABLE_API_DOCS` - `1` exposes `/docs`, `/redoc`, `/openapi.json` in production (disabled by default there).
+- `FORWARDED_ALLOW_IPS` - trusted reverse proxy addresses for Uvicorn's proxy-header handling (Compose default `127.0.0.1`).
 - `DATABASE_URL`
 - `MAX_CONTENT_SIZE`
+
+Sessions are versioned server-side: logout, password change and account deletion revoke all previously issued session tokens. Upgrading from an older release signs existing browsers out once; see [docs/security.md](docs/security.md).

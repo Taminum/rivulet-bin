@@ -1,34 +1,69 @@
 from __future__ import annotations
 
+import logging
+import re
 import secrets
+from pathlib import Path
+from urllib.parse import urlparse
 
+from app.config import Settings, get_settings
 from app.database import SessionLocal, init_database
 from fastapi import (
     FastAPI,
     Request,
 )
+from fastapi.responses import (
+    JSONResponse,
+    PlainTextResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.routers import account_routes, auth_routes, pages, paste_routes
-from app.services import _purge_expired_pastes
+from app.services import (
+    CSRFError,
+    _check_rate_limit,
+    _client_ip,
+    _purge_expired_pastes,
+    _render_error_page,
+    _valid_host_header,
+    _wants_json_error,
+)
 
 
-app = FastAPI(title="Rivulet Bin")
+_KEY_QUERY_RE = re.compile(r"([?&]key=)[^&\s\"]+")
 
-app.mount("/static", StaticFiles(directory="app/static"), name="static")
+
+def _redact_edit_keys(value: object) -> object:
+    if isinstance(value, str) and "key=" in value:
+        return _KEY_QUERY_RE.sub(r"\1[redacted]", value)
+    return value
+
+
+class _RedactEditKeysFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(_redact_edit_keys(arg) for arg in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {key: _redact_edit_keys(value) for key, value in record.args.items()}
+        return True
+
+
+_access_logger = logging.getLogger("uvicorn.access")
+if not any(isinstance(existing, _RedactEditKeysFilter) for existing in _access_logger.filters):
+    _access_logger.addFilter(_RedactEditKeysFilter())
+
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        csrf_token = request.cookies.get("csrf_token")
-        issue_csrf_cookie = not csrf_token
-        if issue_csrf_cookie:
-            csrf_token = secrets.token_hex(32)
-        request.state.csrf_token = csrf_token
-        response = await call_next(request)
+    def __init__(self, app, settings: Settings):
+        super().__init__(app)
+        self.settings = settings
+
+    @staticmethod
+    def _apply_common_headers(response) -> None:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
             "script-src 'self' 'unsafe-inline'; "
@@ -36,21 +71,92 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             "img-src 'self' data:; "
             "frame-ancestors 'none'"
         )
+
+    async def dispatch(self, request: Request, call_next):
+        settings = self.settings
+        request.state.settings = settings
+        if settings.public_base_url:
+            parsed = urlparse(settings.public_base_url)
+            request.scope["scheme"] = parsed.scheme
+            headers = [
+                (name, value)
+                for name, value in request.scope.get("headers", [])
+                if name.lower() != b"host"
+            ]
+            headers.append((b"host", parsed.netloc.encode("ascii")))
+            request.scope["headers"] = headers
+        elif _valid_host_header(request.headers.get("host")) is None:
+            response = PlainTextResponse("Invalid Host header", status_code=400)
+            self._apply_common_headers(response)
+            return response
+
+        csrf_token = request.cookies.get("csrf_token")
+        issue_csrf_cookie = not csrf_token
         if issue_csrf_cookie:
-            is_https = request.url.scheme == "https"
-            response.set_cookie("csrf_token", csrf_token, httponly=False, secure=is_https, samesite="strict", max_age=86400)
+            csrf_token = secrets.token_hex(32)
+        request.state.csrf_token = csrf_token
+
+        response = None
+        if request.method == "GET" and request.url.path == "/search":
+            if not _check_rate_limit(f"search:{_client_ip(request)}", limit=30, window=60.0):
+                response = _render_error_page(
+                    request,
+                    settings,
+                    status_code=429,
+                    title_key="error.rate_limited_title",
+                    message_key="error.rate_limited_message",
+                )
+        if response is None:
+            response = await call_next(request)
+        self._apply_common_headers(response)
+        if issue_csrf_cookie:
+            response.set_cookie(
+                "csrf_token",
+                csrf_token,
+                httponly=False,
+                secure=request.url.scheme == "https",
+                samesite="strict",
+                max_age=86400,
+            )
         return response
 
-app.add_middleware(SecurityHeadersMiddleware)
 
-@app.on_event("startup")
-def on_startup() -> None:
-    init_database()
-    with SessionLocal() as session:
-        _purge_expired_pastes(session)
+def create_app(settings: Settings | None = None) -> FastAPI:
+    resolved_settings = settings or get_settings()
+    app = FastAPI(
+        title="Rivulet Bin",
+        docs_url="/docs" if resolved_settings.enable_api_docs else None,
+        redoc_url="/redoc" if resolved_settings.enable_api_docs else None,
+        openapi_url="/openapi.json" if resolved_settings.enable_api_docs else None,
+    )
+
+    static_directory = Path(__file__).resolve().parent / "static"
+    app.mount("/static", StaticFiles(directory=str(static_directory)), name="static")
+    app.add_middleware(SecurityHeadersMiddleware, settings=resolved_settings)
+
+    @app.exception_handler(CSRFError)
+    async def csrf_error_handler(request: Request, exc: CSRFError):
+        if _wants_json_error(request):
+            return JSONResponse({"detail": "CSRF validation failed"}, status_code=403)
+        return _render_error_page(
+            request,
+            resolved_settings,
+            status_code=403,
+            title_key="error.csrf_title",
+            message_key="error.csrf_message",
+        )
+
+    @app.on_event("startup")
+    def on_startup() -> None:
+        init_database()
+        with SessionLocal() as session:
+            _purge_expired_pastes(session)
+
+    app.include_router(pages.router)
+    app.include_router(auth_routes.router)
+    app.include_router(account_routes.router)
+    app.include_router(paste_routes.router)
+    return app
 
 
-app.include_router(pages.router)
-app.include_router(auth_routes.router)
-app.include_router(account_routes.router)
-app.include_router(paste_routes.router)
+app = create_app()

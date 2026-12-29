@@ -322,6 +322,16 @@ a {
     font-weight: 600;
 }
 
+.topbar-logout-form,
+.editor-delete-form {
+    display: inline-flex;
+    margin: 0;
+}
+
+.topbar-logout-button {
+    font-family: inherit;
+}
+
 .theme-toggle:focus-visible,
 .nav-button:focus-visible,
 .topbar-right a:focus-visible,
@@ -2788,4 +2798,14 @@ body.note-open {
 
 .editor-split:has(.editor-preview[hidden]) > .editor-field {
     border-radius: var(--radius);
+}
+
+.account-settings-confirm {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 0.55rem;
+}
+
+.account-settings-confirm input[type="checkbox"] {
+    margin-top: 0.2rem;
 }

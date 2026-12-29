@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="page-titlebar">
+    <div>
+        <p class="eyebrow">{{ site_name }}</p>
+        <h1>{{ title }}</h1>
+        <p class="meta-line">{{ error_message }}</p>
+    </div>
+    <div class="view-actions">
+        <a class="button primary" href="/">{{ t("error.back_home") }}</a>
+    </div>
+</section>
+{% endblock %}

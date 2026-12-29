@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import secrets
+
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, sessionmaker
 
@@ -46,8 +48,14 @@ def _ensure_runtime_schema() -> None:
                 connection.execute(text("ALTER TABLE users ADD COLUMN preferred_language TEXT DEFAULT 'en'"))
             if "theme_preference" not in user_columns:
                 connection.execute(text("ALTER TABLE users ADD COLUMN theme_preference TEXT DEFAULT 'dark'"))
+            if "session_version" not in user_columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN session_version INTEGER DEFAULT 0"))
+            if "session_epoch" not in user_columns:
+                connection.execute(text("ALTER TABLE users ADD COLUMN session_epoch VARCHAR(64)"))
             connection.execute(text("UPDATE users SET preferred_language = 'en' WHERE preferred_language IS NULL"))
             connection.execute(text("UPDATE users SET theme_preference = 'dark' WHERE theme_preference IS NULL"))
+            connection.execute(text("UPDATE users SET session_version = 0 WHERE session_version IS NULL"))
+            _backfill_session_epochs(connection)
         return
 
     paste_columns = {column["name"] for column in inspector.get_columns("pastes")}
@@ -58,9 +66,15 @@ def _ensure_runtime_schema() -> None:
             connection.execute(text("ALTER TABLE users ADD COLUMN theme_preference TEXT DEFAULT 'dark'"))
         if "pygments_theme" not in user_columns:
             connection.execute(text("ALTER TABLE users ADD COLUMN pygments_theme TEXT DEFAULT 'rivulet'"))
+        if "session_version" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN session_version INTEGER DEFAULT 0"))
+        if "session_epoch" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN session_epoch VARCHAR(64)"))
         connection.execute(text("UPDATE users SET preferred_language = 'en' WHERE preferred_language IS NULL"))
         connection.execute(text("UPDATE users SET theme_preference = 'dark' WHERE theme_preference IS NULL"))
         connection.execute(text("UPDATE users SET pygments_theme = 'rivulet' WHERE pygments_theme IS NULL"))
+        connection.execute(text("UPDATE users SET session_version = 0 WHERE session_version IS NULL"))
+        _backfill_session_epochs(connection)
         if "tags_json" not in paste_columns:
             connection.execute(text("ALTER TABLE pastes ADD COLUMN tags_json TEXT DEFAULT '[]'"))
         if "owner_id" not in paste_columns:
@@ -93,4 +107,15 @@ def _ensure_runtime_schema() -> None:
                 "SET last_editor_id = owner_id "
                 "WHERE last_editor_id IS NULL AND owner_id IS NOT NULL"
             )
+        )
+
+
+def _backfill_session_epochs(connection) -> None:
+    rows = connection.execute(
+        text("SELECT id FROM users WHERE session_epoch IS NULL OR session_epoch = ''")
+    ).fetchall()
+    for row in rows:
+        connection.execute(
+            text("UPDATE users SET session_epoch = :epoch WHERE id = :user_id"),
+            {"epoch": secrets.token_hex(16), "user_id": row[0]},
         )
