@@ -55,7 +55,7 @@
 {% block topbar_actions %}
 <button type="button" class="nav-button" data-history-open title="{{ t('site.history') }} (Ctrl+Shift+H)">{{ t("site.history") }}</button>
 <button type="button" class="nav-button" data-sticker-open title="{{ t('sticker.panel_title') }}">{{ t("sticker.panel_title") }}</button>
-<button type="button" class="nav-button" data-preview-toggle title="Toggle markdown preview">Preview</button>
+<button type="button" class="nav-button" data-preview-toggle title="{{ t('home.preview_toggle_title') }}">{{ t("common.preview") }}</button>
 <button type="submit" form="paste-form" class="button primary nav-button" title="{{ t('common.save') }} (Ctrl+S)">{{ t("common.save") }}</button>
 {% endblock %}
 
@@ -85,10 +85,10 @@
         <div class="editor-footnote">
             <label class="encrypt-toggle">
                 <input type="checkbox" data-encrypt-toggle>
-                <span>Encrypt this paste (zero-knowledge)</span>
+                <span>{{ t("home.encrypt_toggle") }}</span>
             </label>
             <span class="editor-hint">{{ t("visibility.hint") }}</span>
-            <span class="editor-hint">Link to another paste: [[slug]] or [[slug|text]]</span>
+            <span class="editor-hint">{{ t("home.wiki_hint") }}</span>
         </div>
     </form>
 </section>

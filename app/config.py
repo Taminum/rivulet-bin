@@ -31,6 +31,35 @@ INSECURE_SECRET_SALTS = frozenset(
 
 SECRET_SALT_HELP = 'Generate one with: python -c "import secrets; print(secrets.token_hex(32))"'
 
+# Every top-level route segment the application serves. A custom paste slug
+# must never shadow one of these paths, so the set is kept in sync with the
+# router table and asserted by tests/test_reserved_slugs.py.
+SYSTEM_RESERVED_SLUGS = frozenset(
+    {
+        "about",
+        "account",
+        "api",
+        "docs",
+        "edit",
+        "healthz",
+        "login",
+        "logout",
+        "open",
+        "openapi.json",
+        "preview",
+        "publish",
+        "raw",
+        "redoc",
+        "register",
+        "revisions",
+        "search",
+        "static",
+        "success",
+        "sw.js",
+        "toggle",
+    }
+)
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -86,30 +115,7 @@ def _parse_bool_env(value: str | None, name: str = "ENABLE_API_DOCS") -> bool | 
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    reserved_slugs = frozenset(
-        {
-            "about",
-            "account",
-            "api",
-            "docs",
-            "edit",
-            "healthz",
-            "login",
-            "logout",
-            "open",
-            "openapi.json",
-            "preview",
-            "publish",
-            "raw",
-            "redoc",
-            "register",
-            "revisions",
-            "search",
-            "static",
-            "success",
-            "toggle",
-        }
-    )
+    reserved_slugs = SYSTEM_RESERVED_SLUGS
     environment = (os.getenv("ENVIRONMENT") or "development").strip().lower() or "development"
     raw_secret_salt = os.getenv("SECRET_SALT")
     if raw_secret_salt is None:

@@ -10,10 +10,7 @@
         {% if expiry_text %} {{ expiry_text }}{% endif %}
     </p>
     {% if paste.is_encrypted %}
-    <p class="message error">
-        This paste is encrypted. The links below include the decryption key after <code>#key=</code> -
-        it is shown once and never stored on the server. Save the full link now: it cannot be recovered.
-    </p>
+    <p class="message error">{{ t("encrypted.success_notice") }}</p>
     <pre hidden data-encrypted-payload>{{ paste.content }}</pre>
     {% endif %}
     {% if tags %}

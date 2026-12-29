@@ -16,7 +16,7 @@
     <p class="mini-note">{{ t("search.public_only") }}</p>
 
     {% if query %}
-    <p class="meta-line">{{ results|length }} {{ t("search.result_count") }}</p>
+    <p class="meta-line">{{ t("search.result_count", count=results|length) }}</p>
     {% endif %}
 
     {% if results %}
@@ -29,7 +29,7 @@
             <div class="search-result-meta">
                 <span>{{ item.paste.syntax }}</span>
                 <span>{{ item.paste.created_at.strftime('%Y-%m-%d %H:%M') if item.paste.created_at else '' }}</span>
-                <span>{{ item.paste.view_count }} {{ t("search.views") }}</span>
+                <span>{{ t("common.views_count", count=item.paste.view_count) }}</span>
             </div>
             <p class="search-result-preview">{{ item.preview }}...</p>
         </article>

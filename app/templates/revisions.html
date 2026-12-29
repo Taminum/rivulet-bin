@@ -3,18 +3,18 @@
 {% block content %}
 <section class="page-titlebar">
     <div>
-        <p class="eyebrow">Changes</p>
+        <p class="eyebrow">{{ t("common.changes") }}</p>
         <h1>{{ paste.title or paste.slug }}</h1>
         <p class="meta-line">
-            <span>{{ revision_count }} revisions</span>
-            <span>Created by {{ creator_label }}</span>
-            <span>Updated {{ paste.updated_at.strftime('%Y-%m-%d %H:%M') if paste.updated_at else 'just now' }}</span>
+            <span>{{ t("revisions.revision_count", count=revision_count) }}</span>
+            <span>{{ t("common.created_by", user=creator_label) }}</span>
+            <span>{{ t("common.updated_at", date=(paste.updated_at.strftime('%Y-%m-%d %H:%M') if paste.updated_at else t('common.just_now'))) }}</span>
         </p>
     </div>
     <div class="view-actions">
-        <a class="button secondary" href="{{ current_view_url }}">Current</a>
-        <a class="button secondary" href="{{ current_edit_url }}">Edit</a>
-        <a class="button secondary" href="/">New paste</a>
+        <a class="button secondary" href="{{ current_view_url }}">{{ t("common.current") }}</a>
+        <a class="button secondary" href="{{ current_edit_url }}">{{ t("common.edit") }}</a>
+        <a class="button secondary" href="/">{{ t("common.new_paste") }}</a>
     </div>
 </section>
 
@@ -29,22 +29,22 @@
                 <span>{{ revision.title or paste.slug }}</span>
             </div>
             <div class="revision-meta">
-                <span>{{ "Created" if revision.event == "created" else ("Checklist updated" if revision.event == "toggled" else "Saved") }}</span>
-                <span>{{ '@' ~ revision.editor.username if revision.editor else 'Guest' }}</span>
-                <span>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') if revision.created_at else 'just now' }}</span>
+                <span>{{ item.event_label }}</span>
+                <span>{{ '@' ~ revision.editor.username if revision.editor else t("common.guest") }}</span>
+                <span>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') if revision.created_at else t("common.just_now") }}</span>
             </div>
             <div class="revision-snippet">
-                {{ revision.syntax|upper }} · {{ revision.view_mode|capitalize }}
+                {{ revision.syntax|upper }} · {{ item.view_mode_label }}
             </div>
             <div class="revision-actions">
-                <a class="button secondary" href="{{ item.snapshot_url }}">Open snapshot</a>
-                <a class="button secondary" href="{{ item.compare_url }}">Compare</a>
+                <a class="button secondary" href="{{ item.snapshot_url }}">{{ t("revisions.open_snapshot") }}</a>
+                <a class="button secondary" href="{{ item.compare_url }}">{{ t("common.compare") }}</a>
             </div>
         </article>
         {% endfor %}
     </div>
     {% else %}
-    <p class="history-empty">No revisions yet.</p>
+    <p class="history-empty">{{ t("revisions.no_revisions") }}</p>
     {% endif %}
 </section>
 {% endblock %}

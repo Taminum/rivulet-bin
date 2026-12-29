@@ -3,37 +3,37 @@
 {% block content %}
 <section class="page-titlebar">
     <div>
-        <p class="eyebrow">Compare revision {{ revision.revision_number }}</p>
+        <p class="eyebrow">{{ t("revisions.compare_eyebrow", number=revision.revision_number) }}</p>
         <h1>{{ paste.title or paste.slug }}</h1>
         <p class="meta-line">
-            <span>Current vs v{{ revision.revision_number }}</span>
+            <span>{{ t("revisions.current_vs", number=revision.revision_number) }}</span>
             <span>{{ revision_event_label }}</span>
             <span>{{ revision_editor_label }}</span>
-            <span>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') if revision.created_at else 'just now' }}</span>
+            <span>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') if revision.created_at else t("common.just_now") }}</span>
         </p>
     </div>
     <div class="view-actions">
-        <a class="button secondary" href="{{ revisions_url }}">All changes</a>
-        <a class="button secondary" href="{{ snapshot_url }}">Open snapshot</a>
-        <a class="button secondary" href="{{ current_view_url }}">Current</a>
-        <a class="button secondary" href="{{ current_edit_url }}">Edit current</a>
+        <a class="button secondary" href="{{ revisions_url }}">{{ t("revisions.all_changes") }}</a>
+        <a class="button secondary" href="{{ snapshot_url }}">{{ t("revisions.open_snapshot") }}</a>
+        <a class="button secondary" href="{{ current_view_url }}">{{ t("common.current") }}</a>
+        <a class="button secondary" href="{{ current_edit_url }}">{{ t("revisions.edit_current") }}</a>
     </div>
 </section>
 
 <section class="compare-shell">
     <article class="surface compare-panel">
         <header class="compare-panel-header">
-            <p class="eyebrow">Current</p>
+            <p class="eyebrow">{{ t("common.current") }}</p>
             <div class="compare-panel-title">
                 <strong>{{ paste.title or paste.slug }}</strong>
                 <span>{{ current_panel.display_syntax }}</span>
             </div>
             <p class="compare-panel-meta">
                 <span>{{ current_panel.view_mode_label }}</span>
-                <span>{{ current_panel.line_count }} lines</span>
-                <span>{{ current_panel.content_length }} chars</span>
-                <span>Last edited by {{ current_last_editor_label }}</span>
-                <span>{{ paste.updated_at.strftime('%Y-%m-%d %H:%M') if paste.updated_at else 'just now' }}</span>
+                <span>{{ t("common.lines_count", count=current_panel.line_count) }}</span>
+                <span>{{ t("common.chars_count", count=current_panel.content_length) }}</span>
+                <span>{{ t("common.last_edited_by", user=current_last_editor_label) }}</span>
+                <span>{{ paste.updated_at.strftime('%Y-%m-%d %H:%M') if paste.updated_at else t("common.just_now") }}</span>
             </p>
         </header>
         <div class="compare-panel-body">
@@ -54,18 +54,18 @@
 
     <article class="surface compare-panel">
         <header class="compare-panel-header">
-            <p class="eyebrow">Snapshot v{{ revision.revision_number }}</p>
+            <p class="eyebrow">{{ t("revisions.snapshot_eyebrow", number=revision.revision_number) }}</p>
             <div class="compare-panel-title">
                 <strong>{{ revision.title or paste.slug }}</strong>
                 <span>{{ revision_panel.display_syntax }}</span>
             </div>
             <p class="compare-panel-meta">
                 <span>{{ revision_panel.view_mode_label }}</span>
-                <span>{{ revision_panel.line_count }} lines</span>
-                <span>{{ revision_panel.content_length }} chars</span>
+                <span>{{ t("common.lines_count", count=revision_panel.line_count) }}</span>
+                <span>{{ t("common.chars_count", count=revision_panel.content_length) }}</span>
                 <span>{{ revision_event_label }}</span>
                 <span>{{ revision_editor_label }}</span>
-                <span>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') if revision.created_at else 'just now' }}</span>
+                <span>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') if revision.created_at else t("common.just_now") }}</span>
             </p>
         </header>
         <div class="compare-panel-body">

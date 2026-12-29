@@ -1,5 +1,27 @@
 if ("serviceWorker" in navigator) {
-  navigator.serviceWorker.register("/static/sw.js");
+  const assetVersion = document.documentElement.dataset.assetVersion || "";
+  const swUrl = assetVersion ? `/sw.js?v=${encodeURIComponent(assetVersion)}` : "/sw.js";
+  if (typeof navigator.serviceWorker.getRegistrations === "function") {
+    navigator.serviceWorker.getRegistrations().then((registrations) => {
+      for (const registration of registrations) {
+        const scriptUrl = registration.active?.scriptURL
+          || registration.waiting?.scriptURL
+          || registration.installing?.scriptURL
+          || "";
+        if (scriptUrl.endsWith("/static/sw.js")) {
+          registration.unregister().catch(() => {});
+        }
+      }
+    }).catch(() => {});
+  }
+  if ("caches" in window && assetVersion) {
+    caches.keys().then((names) => Promise.all(
+      names
+        .filter((name) => name.startsWith("rivulet-static-") && name !== `rivulet-static-${assetVersion}`)
+        .map((name) => caches.delete(name)),
+    )).catch(() => {});
+  }
+  navigator.serviceWorker.register(swUrl, { scope: "/" }).catch(() => {});
 }
 
 const forms = document.querySelectorAll("[data-paste-form]");
@@ -144,27 +166,71 @@ function handleEditorShortcut(event, form, editor = null, textarea = null) {
   return false;
 }
 
-function setHistoryOpen(isOpen) {
-  if (!historyDrawer) {
+const dialogFocusOrigins = new WeakMap();
+
+function rememberDialogOrigin(element) {
+  if (!element) {
     return;
   }
+  const active = typeof document !== "undefined" ? document.activeElement : null;
+  if (active && active !== element && active !== document.body && !dialogFocusOrigins.has(element)) {
+    dialogFocusOrigins.set(element, active);
+  }
+}
 
-  historyDrawer.setAttribute("data-open", isOpen ? "true" : "false");
-  historyDrawer.setAttribute("aria-hidden", isOpen ? "false" : "true");
-  document.body.classList.toggle("history-open", isOpen);
+function restoreDialogFocus(element) {
+  if (!element) {
+    return;
+  }
+  const origin = dialogFocusOrigins.get(element);
+  dialogFocusOrigins.delete(element);
+  if (!origin || typeof origin.focus !== "function") {
+    return;
+  }
+  if ("isConnected" in origin && !origin.isConnected) {
+    return;
+  }
+  window.requestAnimationFrame(() => {
+    try {
+      origin.focus({ preventScroll: true });
+    } catch {
+      try {
+        origin.focus();
+      } catch {
+        // Focus restoration is best-effort.
+      }
+    }
+  });
+}
+
+function setDrawerOpen(drawer, isOpen, bodyClass) {
+  if (!drawer) {
+    return false;
+  }
+  const wasOpen = drawer.getAttribute("data-open") === "true";
+  if (isOpen && !wasOpen) {
+    rememberDialogOrigin(drawer);
+  }
+  drawer.setAttribute("data-open", isOpen ? "true" : "false");
+  drawer.setAttribute("aria-hidden", isOpen ? "false" : "true");
+  if (bodyClass) {
+    document.body.classList.toggle(bodyClass, isOpen);
+  }
+  if (!isOpen && wasOpen) {
+    restoreDialogFocus(drawer);
+  }
+  return wasOpen;
+}
+
+function setHistoryOpen(isOpen) {
+  setDrawerOpen(historyDrawer, isOpen, "history-open");
 }
 
 function setStickerDrawerOpen(isOpen) {
-  if (!stickerDrawer) {
-    return;
-  }
-
-  stickerDrawer.setAttribute("data-open", isOpen ? "true" : "false");
-  stickerDrawer.setAttribute("aria-hidden", isOpen ? "false" : "true");
-  document.body.classList.toggle("sticker-open", isOpen);
+  setDrawerOpen(stickerDrawer, isOpen, "sticker-open");
 
   if (isOpen) {
-    const input = stickerDrawer.querySelector("[data-sticker-input]");
+    const input = stickerDrawer?.querySelector("[data-sticker-input]");
     if (input instanceof HTMLInputElement) {
       window.requestAnimationFrame(() => input.focus());
     }
@@ -172,27 +238,15 @@ function setStickerDrawerOpen(isOpen) {
 }
 
 function setShareDialogOpen(isOpen) {
-  if (!shareDialog) {
-    return;
-  }
-
-  shareDialog.setAttribute("data-open", isOpen ? "true" : "false");
-  shareDialog.setAttribute("aria-hidden", isOpen ? "false" : "true");
-  document.body.classList.toggle("share-open", isOpen);
+  setDrawerOpen(shareDialog, isOpen, "share-open");
 }
 
 function setBookmarkDialogOpen(isOpen) {
-  if (!bookmarkDialog) {
-    return;
-  }
-
-  bookmarkDialog.setAttribute("data-open", isOpen ? "true" : "false");
-  bookmarkDialog.setAttribute("aria-hidden", isOpen ? "false" : "true");
-  document.body.classList.toggle("bookmark-open", isOpen);
+  setDrawerOpen(bookmarkDialog, isOpen, "bookmark-open");
 
   if (isOpen) {
-    const input = bookmarkDialog.querySelector('[data-bookmark-input="url"]')
-      || bookmarkDialog.querySelector('[data-bookmark-input="title"]');
+    const input = bookmarkDialog?.querySelector('[data-bookmark-input="url"]')
+      || bookmarkDialog?.querySelector('[data-bookmark-input="title"]');
     if (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement) {
       window.requestAnimationFrame(() => {
         input.focus();
@@ -205,16 +259,10 @@ function setBookmarkDialogOpen(isOpen) {
 }
 
 function setTagsDialogOpen(isOpen) {
-  if (!tagsDialog) {
-    return;
-  }
-
-  tagsDialog.setAttribute("data-open", isOpen ? "true" : "false");
-  tagsDialog.setAttribute("aria-hidden", isOpen ? "false" : "true");
-  document.body.classList.toggle("tags-open", isOpen);
+  setDrawerOpen(tagsDialog, isOpen, "tags-open");
 
   if (isOpen) {
-    const input = tagsDialog.querySelector("[data-tags-input]");
+    const input = tagsDialog?.querySelector("[data-tags-input]");
     if (input instanceof HTMLInputElement) {
       window.requestAnimationFrame(() => {
         input.focus();
@@ -225,16 +273,10 @@ function setTagsDialogOpen(isOpen) {
 }
 
 function setNotePreviewDialogOpen(isOpen) {
-  if (!notePreviewDialog) {
-    return;
-  }
-
-  notePreviewDialog.setAttribute("data-open", isOpen ? "true" : "false");
-  notePreviewDialog.setAttribute("aria-hidden", isOpen ? "false" : "true");
-  document.body.classList.toggle("note-preview-open", isOpen);
+  setDrawerOpen(notePreviewDialog, isOpen, "note-preview-open");
 
   if (isOpen) {
-    const button = notePreviewDialog.querySelector("[data-note-preview-close]");
+    const button = notePreviewDialog?.querySelector("[data-note-preview-close]");
     if (button instanceof HTMLButtonElement) {
       window.requestAnimationFrame(() => {
         button.focus();
@@ -244,16 +286,10 @@ function setNotePreviewDialogOpen(isOpen) {
 }
 
 function setNoteDialogOpen(isOpen) {
-  if (!noteDialog) {
-    return;
-  }
-
-  noteDialog.setAttribute("data-open", isOpen ? "true" : "false");
-  noteDialog.setAttribute("aria-hidden", isOpen ? "false" : "true");
-  document.body.classList.toggle("note-open", isOpen);
+  setDrawerOpen(noteDialog, isOpen, "note-open");
 
   if (isOpen) {
-    const textarea = noteDialog.querySelector('[data-note-input="content"]');
+    const textarea = noteDialog?.querySelector('[data-note-input="content"]');
     if (textarea instanceof HTMLTextAreaElement) {
       window.requestAnimationFrame(() => {
         textarea.focus();
@@ -269,8 +305,8 @@ function populateBookmarkDialog(button = null) {
 
   const mode = button?.getAttribute("data-bookmark-mode") || "create";
   const action = button?.getAttribute("data-bookmark-action") || "/account/bookmarks";
-  const heading = button?.getAttribute("data-bookmark-heading") || "New bookmark";
-  const caption = button?.getAttribute("data-bookmark-caption") || "Save a private link for quick access.";
+  const heading = button?.getAttribute("data-bookmark-heading") || UI_MESSAGES.newBookmark || "New bookmark";
+  const caption = button?.getAttribute("data-bookmark-caption") || UI_MESSAGES.bookmarkCaption || "Save a private link for quick access.";
   const filterTag = button?.getAttribute("data-bookmark-filter") || "";
   const values = {
     title: button?.getAttribute("data-bookmark-value-title") || "",
@@ -293,7 +329,9 @@ function populateBookmarkDialog(button = null) {
     captionNode.textContent = caption;
   }
   if (submitNode) {
-    submitNode.textContent = mode === "edit" ? "Save changes" : "Save bookmark";
+    submitNode.textContent = mode === "edit"
+      ? (UI_MESSAGES.saveChanges || "Save changes")
+      : (UI_MESSAGES.saveBookmark || "Save bookmark");
   }
   if (form instanceof HTMLFormElement) {
     form.action = action;
@@ -318,8 +356,9 @@ function populateNoteDialog(button = null) {
   }
 
   const action = button?.getAttribute("data-note-action") || "/account/notes";
-  const heading = button?.getAttribute("data-note-heading") || "New note";
+  const heading = button?.getAttribute("data-note-heading") || UI_MESSAGES.newNote || "New note";
   const filterTag = button?.getAttribute("data-note-filter") || "";
+  const noteTitle = button?.getAttribute("data-note-value-title") || "";
   const values = {
     content: button?.getAttribute("data-note-value-content") || "",
     tags: (button?.getAttribute("data-note-value-tags") || "").trim(),
@@ -328,6 +367,7 @@ function populateNoteDialog(button = null) {
   const titleNode = noteDialog.querySelector("[data-note-dialog-title]");
   const form = noteDialog.querySelector("[data-note-form]");
   const filterInput = noteDialog.querySelector("[data-note-form-filter]");
+  const hiddenTitleInput = noteDialog.querySelector('input[type="hidden"][name="title"]');
   const errorNode = noteDialog.querySelector(".message.error");
 
   if (titleNode) {
@@ -338,6 +378,9 @@ function populateNoteDialog(button = null) {
   }
   if (filterInput instanceof HTMLInputElement) {
     filterInput.value = filterTag;
+  }
+  if (hiddenTitleInput instanceof HTMLInputElement) {
+    hiddenTitleInput.value = noteTitle;
   }
   for (const [field, value] of Object.entries(values)) {
     const input = noteDialog.querySelector(`[data-note-input="${field}"]`);
@@ -355,7 +398,7 @@ function populateShareDialog(button) {
     return;
   }
 
-  const title = button.getAttribute("data-share-title") || "Paste links";
+  const title = button.getAttribute("data-share-title") || UI_MESSAGES.pasteLinks || "Paste links";
   const slug = button.getAttribute("data-share-slug") || "";
   const publicUrl = button.getAttribute("data-share-public-url") || "";
   const rawUrl = button.getAttribute("data-share-raw-url") || "";
@@ -396,7 +439,7 @@ function populateTagsDialog(button) {
 
   const action = button.getAttribute("data-tags-action") || "";
   const slug = button.getAttribute("data-tags-slug") || "";
-  const title = button.getAttribute("data-tags-title") || slug || "Edit tags";
+  const title = button.getAttribute("data-tags-title") || slug || UI_MESSAGES.editTags || "Edit tags";
   const value = (button.getAttribute("data-tags-value") || "").trim();
   const tab = button.getAttribute("data-tags-tab") || "saved";
   const filterTag = button.getAttribute("data-tags-filter") || "";
@@ -435,7 +478,7 @@ function populateNotePreviewDialog(button) {
 
   const card = button.closest(".account-card");
   const payload = card?.querySelector("[data-note-preview-payload]");
-  const title = button.getAttribute("data-note-preview-title") || "Note";
+  const title = button.getAttribute("data-note-preview-title") || UI_MESSAGES.note || "Note";
   const meta = button.getAttribute("data-note-preview-meta") || "";
   const updated = button.getAttribute("data-note-preview-updated") || "";
 
@@ -451,14 +494,16 @@ function populateNotePreviewDialog(button) {
     metaNode.textContent = meta;
   }
   if (updatedNode) {
-    updatedNode.textContent = updated ? `Updated ${updated}` : "";
+    updatedNode.textContent = updated
+      ? formatMessage(UI_MESSAGES.updatedAt || "Updated {date}", { date: updated })
+      : "";
   }
   if (contentNode instanceof HTMLElement) {
     if (payload instanceof HTMLElement) {
       contentNode.replaceChildren(...payload.cloneNode(true).childNodes);
     } else {
       const empty = document.createElement("p");
-      empty.textContent = "No content";
+      empty.textContent = UI_MESSAGES.noContent || "No content";
       contentNode.replaceChildren(empty);
     }
     contentNode.dataset.noteId = button.getAttribute("data-note-id") || "";
@@ -1139,7 +1184,7 @@ if (stickerDrawer) {
       removeButton.type = "button";
       removeButton.className = "sticker-remove";
       removeButton.textContent = "×";
-      removeButton.setAttribute("aria-label", "Remove sticker");
+      removeButton.setAttribute("aria-label", UI_MESSAGES.removeSticker || "Remove sticker");
       removeButton.addEventListener("click", () => {
         stickers.splice(index, 1);
         syncField();
@@ -1177,13 +1222,28 @@ if (stickerDrawer) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") {
-    setHistoryOpen(false);
-    setStickerDrawerOpen(false);
-    setBookmarkDialogOpen(false);
-    setTagsDialogOpen(false);
-    setShareDialogOpen(false);
+  if (event.key !== "Escape") {
+    return;
   }
+  const openDialogs = [
+    historyDrawer,
+    stickerDrawer,
+    bookmarkDialog,
+    tagsDialog,
+    shareDialog,
+    noteDialog,
+    notePreviewDialog,
+  ].filter((element) => element && element.getAttribute("data-open") === "true");
+  if (openDialogs.length === 0) {
+    return;
+  }
+  setHistoryOpen(false);
+  setStickerDrawerOpen(false);
+  setBookmarkDialogOpen(false);
+  setTagsDialogOpen(false);
+  setShareDialogOpen(false);
+  setNoteDialogOpen(false);
+  setNotePreviewDialogOpen(false);
 });
 
 registerCodeMirrorModes();
@@ -1214,25 +1274,65 @@ for (const form of forms) {
   }
 }
 
+async function copyTextToClipboard(value) {
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch {
+      // Fall through to the legacy selection-based fallback.
+    }
+  }
+  try {
+    const helper = document.createElement("textarea");
+    helper.value = value;
+    helper.setAttribute("readonly", "");
+    helper.style.position = "fixed";
+    helper.style.top = "-1000px";
+    helper.style.opacity = "0";
+    document.body.appendChild(helper);
+    helper.select();
+    const copied = typeof document.execCommand === "function" ? document.execCommand("copy") : false;
+    helper.remove();
+    return Boolean(copied);
+  } catch {
+    return false;
+  }
+}
+
 for (const button of document.querySelectorAll("[data-copy]")) {
   button.addEventListener("click", async () => {
     const value = button.getAttribute("data-copy");
-    if (!value || !navigator.clipboard) {
+    if (!value) {
       return;
     }
-
-    await navigator.clipboard.writeText(value);
     const original = button.textContent;
-    button.textContent = UI_MESSAGES.copied || "Copied";
+    const copied = await copyTextToClipboard(value);
+    button.textContent = copied
+      ? (UI_MESSAGES.copied || "Copied")
+      : (UI_MESSAGES.copyFailed || "Copy failed");
+    button.classList.toggle("is-copy-error", !copied);
     setTimeout(() => {
       button.textContent = original;
+      button.classList.remove("is-copy-error");
     }, 1400);
   });
 }
 
+function normalizeBookmarkUrl(value) {
+  const trimmed = String(value || "").trim();
+  if (!trimmed) {
+    return trimmed;
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("//")) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
+}
+
 for (const form of document.querySelectorAll("[data-delete-form]")) {
   form.addEventListener("submit", (event) => {
-    const label = form.getAttribute("data-delete-label") || "this paste";
+    const label = form.getAttribute("data-delete-label") || UI_MESSAGES.thisItem || "this item";
     const confirmed = window.confirm(
       formatMessage(UI_MESSAGES.deleteConfirm || 'Delete "{label}"? This action cannot be undone.', { label }),
     );
@@ -1257,6 +1357,16 @@ for (const button of document.querySelectorAll("[data-share-open]")) {
   button.addEventListener("click", () => {
     populateShareDialog(button);
     setShareDialogOpen(true);
+  });
+}
+
+const bookmarkFormElement = bookmarkDialog?.querySelector("[data-bookmark-form]");
+if (bookmarkFormElement instanceof HTMLFormElement) {
+  bookmarkFormElement.addEventListener("submit", () => {
+    const urlInput = bookmarkFormElement.querySelector('[data-bookmark-input="url"]');
+    if (urlInput instanceof HTMLInputElement) {
+      urlInput.value = normalizeBookmarkUrl(urlInput.value);
+    }
   });
 }
 
@@ -1441,8 +1551,8 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
     for (const button of previewButtons) {
       button.disabled = !available;
       button.title = available
-        ? "Toggle markdown preview"
-        : "Switch Mode or Syntax to Markdown to preview";
+        ? (UI_MESSAGES.previewToggleTitle || "Toggle markdown preview")
+        : (UI_MESSAGES.previewUnavailableTitle || "Switch Mode or Syntax to Markdown to preview");
     }
     if (!available && !previewPanel.hidden) {
       previewPanel.hidden = true;
@@ -1544,11 +1654,12 @@ document.addEventListener("change", (event) => {
     .catch(() => {
       setTaskCheckboxState(checkbox, !wasChecked);
       checkbox.disabled = false;
-      window.alert("Could not update the task. Try again.");
+      window.alert(UI_MESSAGES.taskUpdateError || "Could not update the task. Try again.");
     });
 });
 
 // --- Zero-knowledge encrypted pastes ---------------------------------------
+const ENCRYPTION_UI_MESSAGES = typeof UI_MESSAGES !== "undefined" ? UI_MESSAGES : ((typeof window !== "undefined" && window.RIVULET_UI) || {});
 // The AES-GCM key never leaves the browser: it travels only in the URL
 // fragment (#key=...), which is not sent to the server. Keys remembered for
 // convenience in sessionStorage are scoped to one paste slug and cleared
@@ -1758,7 +1869,7 @@ for (const form of forms) {
     }
     if (!window.crypto || !window.crypto.subtle) {
       event.preventDefault();
-      window.alert("Encryption requires a secure context (HTTPS or localhost).");
+      window.alert(ENCRYPTION_UI_MESSAGES.encryptionSecureContext || "Encryption requires a secure context (HTTPS or localhost).");
       return;
     }
 
@@ -1770,7 +1881,7 @@ for (const form of forms) {
       const keyB64Url = base64UrlEncode(await crypto.subtle.exportKey("raw", key));
       const ciphertext = await encryptToPayload(plaintext, key);
       if (!rememberPendingEncryptionKey(keyB64Url)) {
-        throw new Error("Encryption key could not be stored");
+        throw new Error(ENCRYPTION_UI_MESSAGES.encryptKeyStoreFailed || "Encryption key could not be stored.");
       }
       textarea.value = ciphertext;
       if (!form.querySelector('input[name="encrypted"]')) {
@@ -1788,7 +1899,7 @@ for (const form of forms) {
     })().catch((error) => {
       console.error("Encryption failed", error);
       submitting = false;
-      window.alert("Encryption failed - the paste was not sent.");
+      window.alert(ENCRYPTION_UI_MESSAGES.encryptionFailed || "Encryption failed - the paste was not sent.");
     });
   });
 }
@@ -1800,7 +1911,7 @@ if (encryptedView) {
   const outputNode = encryptedView.querySelector("[data-encrypted-plain]");
   const keyB64Url = readEncryptionKeyFromHash();
   if (!keyB64Url) {
-    statusNode.textContent = encryptedView.dataset.missingKeyText || "This paste is encrypted. Open it with the full link that includes the #key= fragment - without it the content cannot be decrypted.";
+    statusNode.textContent = encryptedView.dataset.missingKeyText || ENCRYPTION_UI_MESSAGES.missingKeyView || "This paste is encrypted. Open it with the full link that includes the #key= fragment - without it the content cannot be decrypted.";
   } else {
     decryptFromPayload(payloadNode.textContent, keyB64Url)
       .then((plain) => {
@@ -1809,7 +1920,7 @@ if (encryptedView) {
         statusNode.hidden = true;
       })
       .catch(() => {
-        statusNode.textContent = encryptedView.dataset.badKeyText || "Decryption failed - the key in the link does not match this paste.";
+        statusNode.textContent = encryptedView.dataset.badKeyText || ENCRYPTION_UI_MESSAGES.badKey || "Decryption failed - the key in the link does not match this paste.";
       });
   }
 }
@@ -1820,11 +1931,11 @@ if (encryptedEditForm) {
   const statusNode = document.querySelector("[data-encrypted-edit-status]");
   const saveButton = document.querySelector("[data-encrypted-save]");
   const slug = encryptedEditForm.dataset.pasteSlug || "";
-  const decryptingText = statusNode?.dataset.decryptingText || "Decrypting...";
-  const missingKeyText = statusNode?.dataset.missingKeyText || "Missing #key= fragment - open the edit link that contains the encryption key to edit this paste.";
-  const badKeyText = statusNode?.dataset.badKeyText || "Decryption failed - the key in the link does not match this paste.";
-  const pendingText = statusNode?.dataset.pendingText || "Wait until the encrypted paste is decrypted before saving.";
-  const encryptFailedText = statusNode?.dataset.encryptFailedText || "Encryption failed - the paste was not sent.";
+  const decryptingText = statusNode?.dataset.decryptingText || ENCRYPTION_UI_MESSAGES.decrypting || "Decrypting...";
+  const missingKeyText = statusNode?.dataset.missingKeyText || ENCRYPTION_UI_MESSAGES.missingKeyEdit || "Missing #key= fragment - open the edit link that contains the encryption key to edit this paste.";
+  const badKeyText = statusNode?.dataset.badKeyText || ENCRYPTION_UI_MESSAGES.badKey || "Decryption failed - the key in the link does not match this paste.";
+  const pendingText = statusNode?.dataset.pendingText || ENCRYPTION_UI_MESSAGES.pendingSave || "Wait until the encrypted paste is decrypted before saving.";
+  const encryptFailedText = statusNode?.dataset.encryptFailedText || ENCRYPTION_UI_MESSAGES.encryptionFailed || "Encryption failed - the paste was not sent.";
 
   let decryptState = "pending";
   let decryptKey = null;
