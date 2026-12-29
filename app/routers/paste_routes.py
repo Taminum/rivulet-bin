@@ -16,6 +16,8 @@ from app.access import (
     has_edit_access,
     has_valid_edit_key,
     is_paste_expired,
+    is_time_expired,
+    is_view_limited,
     normalize_visibility,
     paste_visibility,
 )
@@ -28,6 +30,7 @@ from app.i18n import translate
 from app.models import (
     Paste,
     PasteRevision,
+    User,
 )
 from app.rendering import (
     decide_view_mode,
@@ -40,6 +43,7 @@ from datetime import (
     datetime,
     timezone,
 )
+import time
 from pathlib import Path
 from fastapi.responses import (
     HTMLResponse,
@@ -48,12 +52,15 @@ from fastapi.responses import (
     Response,
 )
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import (
     Session,
     joinedload,
 )
 
 from app.services import (
+    WRITE_RETRY_ATTEMPTS,
+    WRITE_RETRY_BASE_DELAY,
     _apply_task_lists,
     _apply_wiki_links,
     _assert_can_edit_paste,
@@ -65,7 +72,10 @@ from app.services import (
     _changes_url,
     _check_rate_limit,
     _claim_slug,
+    _cleanup_expired_paste,
     _client_ip,
+    _confirm_open_response,
+    _consume_paste_view,
     _current_user,
     _delete_paste_with_links,
     _edit_key_matches,
@@ -76,9 +86,11 @@ from app.services import (
     _format_tags_input,
     _get_paste_or_404,
     _get_revision_or_404,
+    _has_valid_reveal_grant,
     _history_items,
     _home_with_error,
     _is_owned_by_user,
+    _is_retryable_write_conflict,
     _maybe_attach_collaborator,
     _no_access_response,
     _normalize_tags,
@@ -101,6 +113,7 @@ from app.services import (
     _revision_snapshot_url,
     _serialize_tags,
     _set_history_cookie,
+    _set_reveal_cookie,
     _sync_stickers,
     _sync_wiki_links,
     _validate_editor_options,
@@ -131,6 +144,11 @@ def _private_link_key(paste: Paste, current_user, key: str | None) -> str | None
 
 def _append_key(url: str, key: str | None) -> str:
     return f"{url}?{urlencode({'key': key})}" if key else url
+
+
+def _view_redirect_url(request: Request, paste: Paste, key: str | None) -> str:
+    path = request.url_for("view_paste", slug=paste.slug).path
+    return _append_key(path, key)
 
 
 @router.post("/publish")
@@ -268,13 +286,64 @@ def publish(
             visibility=requested_visibility,
         )
 
-    slug = _claim_slug(session, settings, custom_slug)
-    if slug is None:
+    expire_at, expire_after_views = _resolve_expiry(expires)
+    owner_id = current_user.id if current_user else None
+    slug_error = "This custom URL is unavailable. Use 3-64 letters, numbers, underscores, or hyphens."
+    custom_slug_requested = bool(normalize_slug(custom_slug))
+    attempts = 1 if custom_slug_requested else WRITE_RETRY_ATTEMPTS
+    paste: Paste | None = None
+    for attempt in range(attempts):
+        slug = _claim_slug(session, settings, custom_slug)
+        if slug is None:
+            break
+        candidate = Paste(
+            slug=slug,
+            title=title,
+            tags_json=_serialize_tags(normalized_tags),
+            content=stripped_content if is_url else content,
+            syntax=effective_syntax,
+            view_mode=view_mode,
+            is_url=is_url,
+            is_encrypted=is_encrypted,
+            visibility=requested_visibility,
+            edit_key=generate_edit_key(),
+            expire_at=expire_at,
+            expire_after_views=expire_after_views,
+            owner_id=owner_id,
+            creator_id=owner_id,
+            last_editor_id=owner_id,
+        )
+        try:
+            session.add(candidate)
+            session.flush()
+            if view_mode == "markdown" and not is_encrypted:
+                _sync_wiki_links(session, candidate, content)
+            if not is_encrypted:
+                _sync_stickers(session, candidate, stickers)
+            editor = session.get(User, owner_id) if owner_id else None
+            _record_revision(session, candidate, editor, event="created")
+            session.commit()
+            paste = candidate
+            break
+        except (IntegrityError, OperationalError) as exc:
+            session.rollback()
+            if not _is_retryable_write_conflict(exc):
+                raise
+            if custom_slug_requested or attempt == attempts - 1:
+                break
+            time.sleep(WRITE_RETRY_BASE_DELAY * (attempt + 1))
+
+    if paste is None:
+        error_message = (
+            slug_error
+            if custom_slug_requested
+            else "Could not allocate a unique URL right now. Please try again."
+        )
         return _home_with_error(
             request,
             settings,
             session,
-            "This custom URL is unavailable. Use 3-64 letters, numbers, underscores, or hyphens.",
+            error_message,
             title or "",
             tags,
             content,
@@ -285,33 +354,6 @@ def publish(
             expires=expires,
             visibility=requested_visibility,
         )
-
-    expire_at, expire_after_views = _resolve_expiry(expires)
-    paste = Paste(
-        slug=slug,
-        title=title,
-        tags_json=_serialize_tags(normalized_tags),
-        content=stripped_content if is_url else content,
-        syntax=effective_syntax,
-        view_mode=view_mode,
-        is_url=is_url,
-        is_encrypted=is_encrypted,
-        visibility=requested_visibility,
-        edit_key=generate_edit_key(),
-        expire_at=expire_at,
-        expire_after_views=expire_after_views,
-        owner_id=current_user.id if current_user else None,
-        creator_id=current_user.id if current_user else None,
-        last_editor_id=current_user.id if current_user else None,
-    )
-    session.add(paste)
-    session.flush()
-    if view_mode == "markdown" and not is_encrypted:
-        _sync_wiki_links(session, paste, content)
-    if not is_encrypted:
-        _sync_stickers(session, paste, stickers)
-    _record_revision(session, paste, current_user, event="created")
-    session.commit()
 
     success_url = request.url_for("success_page", slug=paste.slug).path
     response = RedirectResponse(
@@ -336,6 +378,12 @@ def success_page(
     if access.expired:
         return _expired_paste_response(request, session, settings, paste, current_user)
     if not access.can_read:
+        return _no_access_response(request, settings, current_user)
+    if (
+        is_view_limited(paste)
+        and not has_edit_access(paste, current_user, key)
+        and not _has_valid_reveal_grant(request, paste, settings)
+    ):
         return _no_access_response(request, settings, current_user)
     current_language = _resolve_language(request, current_user)
     link_key = _private_link_key(paste, current_user, key)
@@ -385,17 +433,34 @@ def raw_paste(
 ) -> PlainTextResponse:
     paste = _get_paste_or_404(session, slug)
     current_user = _current_user(request, session, settings)
-    access = get_paste_access(paste, current_user, key)
-    if access.expired:
-        _delete_paste_with_links(session, paste)
+    now = datetime.now(timezone.utc)
+    if is_time_expired(paste, now):
+        _cleanup_expired_paste(session, paste, now)
         return PlainTextResponse("Paste not found or expired", status_code=status.HTTP_404_NOT_FOUND)
-    if not access.can_read:
+    access = get_paste_access(paste, current_user, key)
+    grant_valid = _has_valid_reveal_grant(request, paste, settings, now=now)
+    if access.reason == "private" and not grant_valid:
         return PlainTextResponse("Paste is private", status_code=status.HTTP_403_FORBIDDEN)
-    # Raw access is intentionally not counted as a "view" for burn-after-read
-    # purposes - only view_paste() increments view_count, so fetching the raw
-    # text repeatedly doesn't burn through the view budget on its own.
-    # P0-02 will replace this with a single controlled reveal/read contract.
-    return PlainTextResponse(paste.content)
+    if is_view_limited(paste):
+        if not grant_valid:
+            if access.expired:
+                _cleanup_expired_paste(session, paste, now)
+                return PlainTextResponse("Paste not found or expired", status_code=status.HTTP_404_NOT_FOUND)
+            return PlainTextResponse(
+                "Open the material first to read it",
+                status_code=status.HTTP_403_FORBIDDEN,
+                headers={"X-Robots-Tag": "noindex, nofollow"},
+            )
+    else:
+        if access.expired:
+            _cleanup_expired_paste(session, paste, now)
+            return PlainTextResponse("Paste not found or expired", status_code=status.HTTP_404_NOT_FOUND)
+        if not access.can_read:
+            return PlainTextResponse("Paste is private", status_code=status.HTTP_403_FORBIDDEN)
+    return PlainTextResponse(
+        paste.content,
+        headers={"X-Robots-Tag": "noindex, nofollow"},
+    )
 
 @router.get("/edit/{slug}", response_class=HTMLResponse, name="edit_paste_form")
 def edit_paste_form(
@@ -593,52 +658,103 @@ def edit_paste(
             visibility=requested_visibility,
         )
 
-    new_slug = normalize_slug(custom_slug)
-    if new_slug != paste.slug:
-        claimed = _claim_slug(session, settings, new_slug)
-        if claimed is None:
-            return _edit_with_error(
-                request,
-                settings,
+    slug_error = "This custom URL is unavailable. Use 3-64 letters, numbers, underscores, or hyphens."
+    retry_error = "This material was changed at the same time. Please try again."
+    original_paste_id = paste.id
+    editor_id = current_user.id if current_user else None
+    saved_paste: Paste | None = None
+    for attempt in range(WRITE_RETRY_ATTEMPTS):
+        current_paste = session.scalar(
+            select(Paste).where(Paste.id == original_paste_id).with_for_update()
+        )
+        if current_paste is None:
+            raise HTTPException(status_code=404, detail="Paste not found")
+        if is_paste_expired(current_paste):
+            return _expired_paste_response(request, session, settings, current_paste, current_user)
+        previous_slug = current_paste.slug
+        requested_slug = normalize_slug(custom_slug)
+        if requested_slug != current_paste.slug:
+            claimed = _claim_slug(session, settings, requested_slug)
+            if claimed is None:
+                return _edit_with_error(
+                    request,
+                    settings,
+                    session,
+                    current_paste,
+                    key,
+                    slug_error,
+                    title or "",
+                    tags,
+                    content,
+                    custom_slug,
+                    effective_syntax,
+                    mode,
+                    requested_syntax=syntax,
+                    visibility=requested_visibility,
+                )
+            current_paste.slug = claimed
+        try:
+            current_paste.title = title
+            current_paste.tags_json = _serialize_tags(normalized_tags)
+            current_paste.content = stripped_content if is_url else content
+            current_paste.syntax = effective_syntax
+            current_paste.view_mode = view_mode
+            current_paste.is_url = is_url
+            current_paste.visibility = requested_visibility
+            current_paste.last_editor_id = editor_id
+            current_paste.updated_at = datetime.now(timezone.utc)
+            session.add(current_paste)
+            session.flush()
+            _sync_wiki_links(
                 session,
-                paste,
-                key,
-                "This custom URL is unavailable. Use 3-64 letters, numbers, underscores, or hyphens.",
-                title or "",
-                tags,
-                content,
-                custom_slug,
-                effective_syntax,
-                mode,
-                requested_syntax=syntax,
-                visibility=requested_visibility,
+                current_paste,
+                content if (view_mode == "markdown" and not is_encrypted) else "",
             )
-        paste.slug = claimed
+            if not is_encrypted:
+                _sync_stickers(session, current_paste, stickers)
+            editor = session.get(User, editor_id) if editor_id else None
+            _record_revision(session, current_paste, editor, event="saved")
+            session.commit()
+            saved_paste = current_paste
+            break
+        except (IntegrityError, OperationalError) as exc:
+            session.rollback()
+            if not _is_retryable_write_conflict(exc):
+                raise
+            if attempt == WRITE_RETRY_ATTEMPTS - 1:
+                break
+            time.sleep(WRITE_RETRY_BASE_DELAY * (attempt + 1))
 
-    paste.title = title
-    paste.tags_json = _serialize_tags(normalized_tags)
-    paste.content = stripped_content if is_url else content
-    paste.syntax = effective_syntax
-    paste.view_mode = view_mode
-    paste.is_url = is_url
-    paste.visibility = requested_visibility
-    paste.last_editor_id = current_user.id if current_user else None
-    paste.updated_at = datetime.now(timezone.utc)
-    session.add(paste)
-    session.flush()
-    _sync_wiki_links(session, paste, content if (view_mode == "markdown" and not is_encrypted) else "")
-    if not is_encrypted:
-        _sync_stickers(session, paste, stickers)
-    _record_revision(session, paste, current_user, event="saved")
-    session.commit()
+    if saved_paste is None:
+        fallback_paste = session.scalar(select(Paste).where(Paste.id == original_paste_id))
+        if fallback_paste is None:
+            raise HTTPException(status_code=404, detail="Paste not found")
+        return _edit_with_error(
+            request,
+            settings,
+            session,
+            fallback_paste,
+            key,
+            retry_error,
+            title or "",
+            tags,
+            content,
+            custom_slug,
+            effective_syntax,
+            mode,
+            requested_syntax=syntax,
+            visibility=requested_visibility,
+            status_code=status.HTTP_409_CONFLICT,
+        )
 
-    success_url = request.url_for("success_page", slug=paste.slug).path
+    success_url = request.url_for("success_page", slug=saved_paste.slug).path
     redirect_target = f"{success_url}?{urlencode({'key': key, 'updated': 1})}"
     response = RedirectResponse(url=redirect_target, status_code=status.HTTP_303_SEE_OTHER)
-    history_key = key or (paste.edit_key if _can_user_edit_paste(paste, current_user) else "")
+    editor = session.get(User, editor_id) if editor_id else None
+    history_key = key or (saved_paste.edit_key if _can_user_edit_paste(saved_paste, editor) else "")
     if history_key:
-        _set_history_cookie(response, request, paste.slug, history_key, previous_slug=previous_slug)
-    elif previous_slug and previous_slug != paste.slug:
+        _set_history_cookie(response, request, saved_paste.slug, history_key, previous_slug=previous_slug)
+    elif previous_slug and previous_slug != saved_paste.slug:
         _remove_history_slug(response, request, previous_slug)
     return response
 
@@ -810,12 +926,26 @@ def export_pdf(
         )
     paste = _get_paste_or_404(session, slug)
     current_user = _current_user(request, session, settings)
-    access = get_paste_access(paste, current_user, key)
-    if access.expired:
-        _delete_paste_with_links(session, paste)
+    now = datetime.now(timezone.utc)
+    if is_time_expired(paste, now):
+        _cleanup_expired_paste(session, paste, now)
         raise HTTPException(status_code=404, detail="Paste not found or expired")
-    if not access.can_read:
+    access = get_paste_access(paste, current_user, key)
+    grant_valid = _has_valid_reveal_grant(request, paste, settings, now=now)
+    if access.reason == "private" and not grant_valid:
         raise HTTPException(status_code=403, detail="Paste is private")
+    if is_view_limited(paste):
+        if not grant_valid:
+            if access.expired:
+                _cleanup_expired_paste(session, paste, now)
+                raise HTTPException(status_code=404, detail="Paste not found or expired")
+            raise HTTPException(status_code=403, detail="Open the material first to export it")
+    else:
+        if access.expired:
+            _cleanup_expired_paste(session, paste, now)
+            raise HTTPException(status_code=404, detail="Paste not found or expired")
+        if not access.can_read:
+            raise HTTPException(status_code=403, detail="Paste is private")
     try:
         from fpdf import FPDF
         from fpdf.errors import FPDFException
@@ -856,7 +986,10 @@ def export_pdf(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Robots-Tag": "noindex, nofollow",
+        },
     )
 
 @router.post("/toggle/{slug}")
@@ -875,7 +1008,7 @@ def toggle_task(
     toggle_key = key or None
 
     if is_paste_expired(paste):
-        _delete_paste_with_links(session, paste)
+        _cleanup_expired_paste(session, paste)
         raise HTTPException(status_code=404, detail="Paste not found")
     access = get_paste_access(paste, current_user, toggle_key)
     if not access.can_read or not can_edit_paste(paste, current_user, toggle_key):
@@ -883,18 +1016,100 @@ def toggle_task(
     if paste.is_encrypted or paste.view_mode != "markdown":
         raise HTTPException(status_code=400, detail="This paste has no task list")
 
-    result = toggle_task_item(paste.content, task_index)
-    if result is None:
-        raise HTTPException(status_code=400, detail="Invalid task index")
+    paste_id = paste.id
+    editor_id = current_user.id if current_user else None
+    toggled_result: bool | None = None
+    for attempt in range(WRITE_RETRY_ATTEMPTS):
+        current_paste = session.scalar(
+            select(Paste).where(Paste.id == paste_id).with_for_update()
+        )
+        if current_paste is None:
+            raise HTTPException(status_code=404, detail="Paste not found")
+        editor = session.get(User, editor_id) if editor_id else None
+        if is_paste_expired(current_paste):
+            _cleanup_expired_paste(session, current_paste)
+            raise HTTPException(status_code=404, detail="Paste not found")
+        access = get_paste_access(current_paste, editor, toggle_key)
+        if not access.can_read or not can_edit_paste(current_paste, editor, toggle_key):
+            raise HTTPException(status_code=403, detail="Not allowed to edit this paste")
+        if current_paste.is_encrypted or current_paste.view_mode != "markdown":
+            raise HTTPException(status_code=400, detail="This paste has no task list")
+        result = toggle_task_item(current_paste.content, task_index)
+        if result is None:
+            raise HTTPException(status_code=400, detail="Invalid task index")
+        updated_content, checked = result
+        try:
+            current_paste.content = updated_content
+            current_paste.last_editor_id = editor_id
+            current_paste.updated_at = datetime.now(timezone.utc)
+            session.add(current_paste)
+            session.flush()
+            _record_revision(session, current_paste, editor, event="toggled")
+            session.commit()
+            toggled_result = checked
+            break
+        except (IntegrityError, OperationalError) as exc:
+            session.rollback()
+            if not _is_retryable_write_conflict(exc) or attempt == WRITE_RETRY_ATTEMPTS - 1:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Paste changed at the same time; please retry",
+                )
+            time.sleep(WRITE_RETRY_BASE_DELAY * (attempt + 1))
 
-    updated_content, checked = result
-    paste.content = updated_content
-    paste.last_editor_id = current_user.id if current_user else None
-    paste.updated_at = datetime.now(timezone.utc)
-    session.add(paste)
-    session.commit()
+    if toggled_result is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Paste changed at the same time; please retry",
+        )
+    return {"checked": toggled_result}
 
-    return {"checked": checked}
+@router.post("/open/{slug}", name="open_paste")
+def open_paste(
+    slug: str,
+    request: Request,
+    key: str = Form(default=""),
+    csrf_token: str = Form(default=""),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+):
+    _assert_csrf(request, csrf_token)
+    paste = _get_paste_or_404(session, slug)
+    current_user = _current_user(request, session, settings)
+    now = datetime.now(timezone.utc)
+    if is_time_expired(paste, now):
+        return _expired_paste_response(request, session, settings, paste, current_user)
+    key_value = key or None
+    grant_valid = _has_valid_reveal_grant(request, paste, settings, now=now)
+    access = get_paste_access(paste, current_user, key_value)
+    if access.reason == "private" and not grant_valid:
+        return _no_access_response(request, settings, current_user)
+    if not is_view_limited(paste):
+        if access.expired:
+            return _expired_paste_response(request, session, settings, paste, current_user)
+        if not access.can_read and not grant_valid:
+            return _no_access_response(request, settings, current_user)
+        return RedirectResponse(
+            url=_view_redirect_url(request, paste, key_value),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    if grant_valid:
+        return RedirectResponse(
+            url=_view_redirect_url(request, paste, key_value),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    if access.expired:
+        return _expired_paste_response(request, session, settings, paste, current_user)
+    if not access.can_read:
+        return _no_access_response(request, settings, current_user)
+    if not _consume_paste_view(session, paste, now=now):
+        return _expired_paste_response(request, session, settings, paste, current_user)
+    response = RedirectResponse(
+        url=_view_redirect_url(request, paste, key_value),
+        status_code=status.HTTP_303_SEE_OTHER,
+    )
+    _set_reveal_cookie(response, request, paste, settings, now=now)
+    return response
 
 @router.get("/{slug}", response_class=HTMLResponse, name="view_paste")
 def view_paste(
@@ -907,19 +1122,43 @@ def view_paste(
     paste = _get_paste_or_404(session, slug)
     current_user = _current_user(request, session, settings)
     current_language = _resolve_language(request, current_user)
-    access = get_paste_access(paste, current_user, key)
-
-    if access.expired:
+    now = datetime.now(timezone.utc)
+    if is_time_expired(paste, now):
         return _expired_paste_response(request, session, settings, paste, current_user)
-    if not access.can_read:
+    grant_valid = _has_valid_reveal_grant(request, paste, settings, now=now)
+    access = get_paste_access(paste, current_user, key)
+    if access.reason == "private" and not grant_valid:
         return _no_access_response(request, settings, current_user)
+    limited = is_view_limited(paste)
+    if limited:
+        if grant_valid:
+            pass
+        elif access.expired:
+            return _expired_paste_response(request, session, settings, paste, current_user)
+        else:
+            return _confirm_open_response(request, settings, paste, current_user, key)
+    else:
+        if access.expired:
+            return _expired_paste_response(request, session, settings, paste, current_user)
+        if not access.can_read:
+            return _no_access_response(request, settings, current_user)
+        if not _consume_paste_view(session, paste, now=now):
+            return _expired_paste_response(request, session, settings, paste, current_user)
 
-    paste.view_count += 1
-    paste.last_viewed_at = datetime.now(timezone.utc)
-    session.commit()
-
+    sensitive_view = (
+        limited
+        or paste_visibility(paste) == VISIBILITY_PRIVATE
+        or paste.is_encrypted
+        or bool(key)
+    )
     if paste.is_url:
-        return RedirectResponse(url=paste.content, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+        response = RedirectResponse(
+            url=paste.content,
+            status_code=status.HTTP_307_TEMPORARY_REDIRECT,
+        )
+        if sensitive_view:
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        return response
 
     visibility_value = paste_visibility(paste)
     link_key = _private_link_key(paste, current_user, key)
@@ -935,7 +1174,7 @@ def view_paste(
     )
 
     if paste.is_encrypted:
-        return templates.TemplateResponse(
+        response = templates.TemplateResponse(
             request=request,
             name="view.html",
             context=_base_context(
@@ -962,6 +1201,9 @@ def view_paste(
                 pygments_css="",
             ),
         )
+        if sensitive_view:
+            response.headers["X-Robots-Tag"] = "noindex, nofollow"
+        return response
 
     pygments_theme = _resolve_pygments_theme(current_user)
     view_data = _build_content_view(paste.content, paste.syntax, paste.view_mode, pygments_theme)
@@ -970,7 +1212,7 @@ def view_paste(
         rendered_markdown = _apply_wiki_links(rendered_markdown, session, current_user, key)
         rendered_markdown = _apply_task_lists(rendered_markdown, can_edit)
 
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request=request,
         name="view.html",
         context=_base_context(
@@ -997,3 +1239,6 @@ def view_paste(
             pygments_css=pygments_theme_css(pygments_theme),
         ),
     )
+    if sensitive_view:
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response

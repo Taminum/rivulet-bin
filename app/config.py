@@ -95,6 +95,7 @@ def get_settings() -> Settings:
             "healthz",
             "login",
             "logout",
+            "open",
             "openapi.json",
             "publish",
             "raw",

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import calendar
+import hashlib
 import hmac
 import http.client
 import ipaddress
@@ -29,8 +30,11 @@ from app.access import (
     is_owner,
     is_paste_expired,
     is_privileged_reader,
+    is_time_expired,
+    is_view_limited,
     normalize_visibility,
     paste_visibility,
+    remaining_views,
 )
 from app.config import HOST_HEADER_RE, Settings, get_settings
 from app.i18n import (
@@ -106,6 +110,7 @@ from markupsafe import (
     escape,
 )
 from sqlalchemy import and_, delete, func, not_, or_, select, update
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import (
     Session,
     joinedload,
@@ -254,6 +259,14 @@ _RATE_LIMIT_PRUNE_INTERVAL = 128
 RATE_LIMIT_WINDOW = 60.0
 
 RATE_LIMIT_MAX = 30
+
+REVEAL_GRANT_TTL_SECONDS = 600
+
+REVEAL_COOKIE_PREFIX = "rivulet_reveal_"
+
+WRITE_RETRY_ATTEMPTS = 5
+
+WRITE_RETRY_BASE_DELAY = 0.03
 
 class CSRFError(Exception):
     """Raised when a state-changing form fails CSRF validation."""
@@ -2113,7 +2126,11 @@ def _profile_user_label(user: User | None, language: str = "en") -> str:
     return f"@{user.username}"
 
 def _revision_event_label(event: str) -> str:
-    return "Created" if event == "created" else "Saved"
+    if event == "created":
+        return "Created"
+    if event == "toggled":
+        return "Checklist updated"
+    return "Saved"
 
 def _normalize_account_tab(tab: str | None) -> str:
     if tab in {"links", "shared", "bookmarks", "notes", "settings"}:
@@ -2483,6 +2500,200 @@ def _remove_history_slug(response: Response, request: Request, slug: str) -> Non
     updated_entries = [entry for entry in _read_history_cookie(request) if entry["slug"] != slug]
     _write_history_cookie(response, request, updated_entries)
 
+def _as_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _reveal_cookie_name(paste: Paste) -> str:
+    return f"{REVEAL_COOKIE_PREFIX}{paste.id}"
+
+
+def _reveal_signature(payload: str, settings: Settings) -> str:
+    return hmac.new(
+        settings.secret_salt.encode("utf-8"),
+        payload.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _reveal_generation(paste: Paste, settings: Settings) -> str:
+    material = f"reveal-generation:{paste.id}:{paste.edit_key}".encode("utf-8")
+    return hmac.new(
+        settings.secret_salt.encode("utf-8"),
+        material,
+        hashlib.sha256,
+    ).hexdigest()[:32]
+
+
+def _issue_reveal_token(
+    paste: Paste,
+    settings: Settings,
+    *,
+    now: datetime | None = None,
+) -> tuple[str, int]:
+    reference = _as_utc(now) or datetime.now(timezone.utc)
+    expires_at = int(reference.timestamp()) + REVEAL_GRANT_TTL_SECONDS
+    generation = _reveal_generation(paste, settings)
+    payload = f"{paste.id}.{generation}.{expires_at}.{secrets.token_urlsafe(12)}"
+    return f"{payload}.{_reveal_signature(payload, settings)}", REVEAL_GRANT_TTL_SECONDS
+
+
+def _verify_reveal_token(
+    paste: Paste,
+    token: str | None,
+    settings: Settings,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    if not token:
+        return False
+    parts = token.split(".")
+    if len(parts) != 5:
+        return False
+    paste_id, generation, expires_at_raw, nonce, signature = parts
+    if paste_id != str(paste.id) or not nonce:
+        return False
+    payload = f"{paste_id}.{generation}.{expires_at_raw}.{nonce}"
+    if not hmac.compare_digest(signature, _reveal_signature(payload, settings)):
+        return False
+    if not hmac.compare_digest(generation, _reveal_generation(paste, settings)):
+        return False
+    try:
+        expires_at = int(expires_at_raw)
+    except ValueError:
+        return False
+    reference = _as_utc(now) or datetime.now(timezone.utc)
+    return expires_at > int(reference.timestamp())
+
+
+def _has_valid_reveal_grant(
+    request: Request,
+    paste: Paste,
+    settings: Settings,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    token = request.cookies.get(_reveal_cookie_name(paste))
+    return _verify_reveal_token(paste, token, settings, now=now)
+
+
+def _set_reveal_cookie(
+    response: Response,
+    request: Request,
+    paste: Paste,
+    settings: Settings,
+    *,
+    now: datetime | None = None,
+) -> None:
+    token, max_age = _issue_reveal_token(paste, settings, now=now)
+    response.set_cookie(
+        _reveal_cookie_name(paste),
+        token,
+        max_age=max_age,
+        path="/",
+        httponly=True,
+        secure=_is_https_request(request),
+        samesite="lax",
+    )
+
+
+def _reveal_grace_active(paste: Paste, now: datetime | None = None) -> bool:
+    if not is_view_limited(paste) or is_time_expired(paste, now):
+        return False
+    last_viewed_at = _as_utc(paste.last_viewed_at)
+    if last_viewed_at is None:
+        return False
+    reference = _as_utc(now) or datetime.now(timezone.utc)
+    return (reference - last_viewed_at).total_seconds() < REVEAL_GRANT_TTL_SECONDS
+
+
+def _should_delete_expired_paste(paste: Paste, now: datetime | None = None) -> bool:
+    if not is_paste_expired(paste, now):
+        return False
+    if is_time_expired(paste, now):
+        return True
+    return not _reveal_grace_active(paste, now)
+
+
+def _cleanup_expired_paste(session: Session, paste: Paste, now: datetime | None = None) -> None:
+    if _should_delete_expired_paste(paste, now):
+        _delete_paste_with_links(session, paste)
+
+
+def _consume_paste_view(
+    session: Session,
+    paste: Paste,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    reference = _as_utc(now) or datetime.now(timezone.utc)
+    result = None
+    for attempt in range(WRITE_RETRY_ATTEMPTS):
+        session.commit()
+        try:
+            result = session.execute(
+                update(Paste)
+                .where(
+                    Paste.id == paste.id,
+                    or_(Paste.expire_at.is_(None), Paste.expire_at > reference),
+                    or_(Paste.expire_after_views.is_(None), Paste.view_count < Paste.expire_after_views),
+                )
+                .values(
+                    view_count=Paste.view_count + 1,
+                    last_viewed_at=reference,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            session.commit()
+            break
+        except OperationalError as exc:
+            session.rollback()
+            if not _is_retryable_write_conflict(exc) or attempt == WRITE_RETRY_ATTEMPTS - 1:
+                raise
+            time.sleep(WRITE_RETRY_BASE_DELAY * (attempt + 1))
+    consumed = result is not None and result.rowcount == 1
+    session.refresh(paste)
+    return consumed
+
+
+def _is_retryable_write_conflict(exc: Exception) -> bool:
+    if isinstance(exc, IntegrityError):
+        return True
+    if isinstance(exc, OperationalError):
+        message = str(exc).lower()
+        return "locked" in message or "busy" in message
+    return False
+
+
+def _confirm_open_response(
+    request: Request,
+    settings: Settings,
+    paste: Paste,
+    current_user: User | None,
+    key: str | None,
+) -> HTMLResponse:
+    language = _resolve_language(request, current_user)
+    response = templates.TemplateResponse(
+        request=request,
+        name="confirm_open.html",
+        context=_base_context(
+            request,
+            settings,
+            title=translate(language, "reveal.title"),
+            current_user=current_user,
+            slug=paste.slug,
+            remaining_views=remaining_views(paste) or 0,
+            view_key=key or "",
+        ),
+    )
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
 def _claim_slug(session: Session, settings: Settings, custom_slug: str) -> str | None:
     normalized = normalize_slug(custom_slug)
     if normalized:
@@ -2536,9 +2747,13 @@ def _delete_paste_with_links(session: Session, paste: Paste, *, commit: bool = T
         session.commit()
 
 def _purge_expired_pastes(session: Session) -> int:
-    expired = session.scalars(
-        select(Paste).where(not_(and_(*active_paste_conditions())))
-    ).all()
+    expired = [
+        paste
+        for paste in session.scalars(
+            select(Paste).where(not_(and_(*active_paste_conditions())))
+        ).all()
+        if _should_delete_expired_paste(paste)
+    ]
     if not expired:
         return 0
     slugs = [paste.slug for paste in expired]
@@ -2550,6 +2765,8 @@ def _purge_expired_pastes(session: Session) -> int:
     return len(expired)
 
 def _expired_details(paste: Paste) -> tuple[str, datetime | None]:
+    if is_time_expired(paste):
+        return "time", paste.expire_at
     reason = "views" if paste.expire_after_views is not None else "time"
     return reason, paste.expire_at
 
@@ -2564,9 +2781,9 @@ def _expired_paste_response(
 ) -> HTMLResponse:
     reason, expired_at = _expired_details(paste)
     show_expired_at = expired_at if is_privileged_reader(paste, current_user) else None
-    _delete_paste_with_links(session, paste)
+    _cleanup_expired_paste(session, paste)
     language = _resolve_language(request, current_user)
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request=request,
         name="expired.html",
         status_code=status_code,
@@ -2579,6 +2796,8 @@ def _expired_paste_response(
             expired_at=show_expired_at,
         ),
     )
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
 
 def _no_access_response(
     request: Request,
@@ -2588,7 +2807,7 @@ def _no_access_response(
     status_code: int = status.HTTP_403_FORBIDDEN,
 ) -> HTMLResponse:
     language = _resolve_language(request, current_user)
-    return templates.TemplateResponse(
+    response = templates.TemplateResponse(
         request=request,
         name="no_access.html",
         status_code=status_code,
@@ -2599,6 +2818,8 @@ def _no_access_response(
             current_user=current_user,
         ),
     )
+    response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
 
 def _expiry_status_text(paste: Paste, language: str) -> str | None:
     if paste.expire_after_views is not None:

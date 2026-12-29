@@ -28,14 +28,29 @@ def paste_visibility(paste: Paste) -> str:
     return normalize_visibility(getattr(paste, "visibility", DEFAULT_VISIBILITY))
 
 
-def is_paste_expired(paste: Paste, now: datetime | None = None) -> bool:
+def is_time_expired(paste: Paste, now: datetime | None = None) -> bool:
+    if paste.expire_at is None:
+        return False
     reference = now or datetime.now(timezone.utc)
-    if paste.expire_at is not None:
-        expire_at = paste.expire_at
-        if expire_at.tzinfo is None:
-            expire_at = expire_at.replace(tzinfo=timezone.utc)
-        if reference >= expire_at:
-            return True
+    expire_at = paste.expire_at
+    if expire_at.tzinfo is None:
+        expire_at = expire_at.replace(tzinfo=timezone.utc)
+    return reference >= expire_at
+
+
+def is_view_limited(paste: Paste) -> bool:
+    return paste.expire_after_views is not None
+
+
+def remaining_views(paste: Paste) -> int | None:
+    if paste.expire_after_views is None:
+        return None
+    return max(paste.expire_after_views - paste.view_count, 0)
+
+
+def is_paste_expired(paste: Paste, now: datetime | None = None) -> bool:
+    if is_time_expired(paste, now):
+        return True
     if paste.expire_after_views is not None and paste.view_count >= paste.expire_after_views:
         return True
     return False
