@@ -72,13 +72,19 @@ CI runs the same suite on pushes and pull requests to `main` (`.github/workflows
 
 Automated tests cover the main regression scenarios; a few behaviors still worth checking by hand after touching expiry logic:
 
-- **Burn-after-read / expiry bypass via raw and PDF export** - create a
-  paste with "Expires: after 1 view", open `/{slug}` once (this should
-  consume the view and delete the paste), then confirm:
-  - `/{slug}` again returns 410 Gone, not the content.
-  - `/raw/{slug}` returns 404 ("Paste not found or expired"), not the raw
-    text.
-  - `/raw/{slug}/pdf` returns 404, not a downloadable PDF.
+- **Burn-after-read / view-limited reveals** - create a paste with "Expires: after 1 view":
+  - `GET /{slug}` shows the "Open material" confirmation page without the
+    content and does not consume the view (HEAD, prefetch and link previews
+    also never consume it or receive the content).
+  - `POST /open/{slug}` from that page consumes the view atomically, sets a
+    short-lived reveal grant cookie, and redirects to `/{slug}` which renders
+    the content for that reading session.
+  - During the grant window `/raw/{slug}` and `/raw/{slug}/pdf` work for the
+    reader; before opening they return 403, and for another browser without
+    the grant `/{slug}` returns 410 Gone and raw/PDF return 404.
+  - Unlimited pastes skip the confirmation step and keep raw/PDF available as
+    before. Sensitive responses carry `Cache-Control: no-store` and are not
+    cached by the service worker.
 
 ## Docker Compose
 

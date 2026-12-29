@@ -33,6 +33,22 @@ from app.services import (
 
 _KEY_QUERY_RE = re.compile(r"([?&]key=)[^&\s\"]+")
 
+_SENSITIVE_PATH_PREFIXES = (
+    "/raw/",
+    "/edit/",
+    "/revisions/",
+    "/success/",
+    "/open/",
+    "/account",
+    "/login",
+    "/register",
+    "/logout",
+)
+
+
+def _is_sensitive_path(path: str) -> bool:
+    return any(path == prefix or path.startswith(prefix) for prefix in _SENSITIVE_PATH_PREFIXES)
+
 
 def _redact_edit_keys(value: object) -> object:
     if isinstance(value, str) and "key=" in value:
@@ -112,6 +128,11 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         if response is None:
             response = await call_next(request)
         self._apply_common_headers(response)
+        if not request.url.path.startswith("/static/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+            response.headers.setdefault("Pragma", "no-cache")
+        if _is_sensitive_path(request.url.path):
+            response.headers.setdefault("X-Robots-Tag", "noindex, nofollow")
         if issue_csrf_cookie:
             response.set_cookie(
                 "csrf_token",

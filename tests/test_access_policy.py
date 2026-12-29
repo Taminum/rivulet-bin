@@ -15,7 +15,7 @@ from tests.access_utils import (
     set_expire_at,
     set_view_count,
 )
-from tests.helpers import publish_paste, slug_from_success_redirect
+from tests.helpers import extract_csrf_token, publish_paste, slug_from_success_redirect
 
 
 @pytest.fixture
@@ -313,6 +313,7 @@ def test_private_encrypted_paste_requires_access(client, clients):
 
 def test_view_limited_excluded_from_public_search_and_expires(client, clients):
     owner = clients("alice")
+    other = clients("bob")
     marker = "burn-limited-marker-7c1d"
     slug = _publish(
         owner,
@@ -330,22 +331,43 @@ def test_view_limited_excluded_from_public_search_and_expires(client, clients):
     assert "Limited Public" not in search_before.text
 
     raw_before = client.get(f"/raw/{slug}")
-    assert raw_before.status_code == 200
-    assert raw_before.text == marker
+    assert raw_before.status_code == 403
+    assert marker not in raw_before.text
+    assert client.get(f"/raw/{slug}/pdf").status_code == 403
     assert get_paste_row(slug).view_count == 0
+
+    confirm = client.get(f"/{slug}")
+    assert confirm.status_code == 200
+    assert marker not in confirm.text
+    assert "Limited Public" not in confirm.text
+    assert f'action="/open/{slug}"' in confirm.text
+    assert get_paste_row(slug).view_count == 0
+
+    csrf = extract_csrf_token(confirm.text)
+    opened = client.post(
+        f"/open/{slug}",
+        data={"csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert opened.status_code == 303
+    assert opened.headers["location"] == f"/{slug}"
 
     first_view = client.get(f"/{slug}")
     assert first_view.status_code == 200
     assert marker in first_view.text
     assert get_paste_row(slug).view_count == 1
 
-    expired_view = client.get(f"/{slug}")
+    assert client.get(f"/raw/{slug}").text == marker
+    assert client.get(f"/raw/{slug}/pdf").status_code == 200
+    assert get_paste_row(slug).view_count == 1
+
+    expired_view = other.get(f"/{slug}")
     assert expired_view.status_code == 410
     assert marker not in expired_view.text
     assert "Limited Public" not in expired_view.text
 
     for url in (f"/raw/{slug}", f"/raw/{slug}/pdf", f"/success/{slug}", f"/edit/{slug}?key={key}", f"/revisions/{slug}?key={key}"):
-        response = client.get(url)
+        response = other.get(url)
         assert response.status_code in (404, 410), url
         assert marker not in response.text
         assert "Limited Public" not in response.text

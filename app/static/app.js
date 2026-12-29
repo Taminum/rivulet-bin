@@ -1552,6 +1552,23 @@ document.addEventListener("change", (event) => {
 // The AES-GCM key never leaves the browser: it travels only in the URL
 // fragment (#key=...), which is not sent to the server.
 const ENC_KEY_STORAGE = "rivulet-enc-key";
+const REVEAL_KEY_STORAGE = "rivulet-reveal-key";
+
+const revealForm = document.querySelector("[data-reveal-form]");
+if (revealForm) {
+  revealForm.addEventListener("submit", () => {
+    const match = window.location.hash.match(/key=([A-Za-z0-9_-]+)/);
+    const slug = revealForm.getAttribute("data-reveal-slug");
+    if (!match || !slug) {
+      return;
+    }
+    try {
+      sessionStorage.setItem(REVEAL_KEY_STORAGE, JSON.stringify({ slug, key: match[1] }));
+    } catch (error) {
+      console.error("Could not preserve reveal key", error);
+    }
+  });
+}
 
 function bufToBase64(buf) {
   const bytes = new Uint8Array(buf);
@@ -1583,9 +1600,44 @@ function base64UrlToBytes(value) {
   return base64ToBytes(b64);
 }
 
+function takeStoredRevealKey() {
+  let raw = null;
+  try {
+    raw = sessionStorage.getItem(REVEAL_KEY_STORAGE);
+    if (raw) {
+      sessionStorage.removeItem(REVEAL_KEY_STORAGE);
+    }
+  } catch (error) {
+    return null;
+  }
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed.slug !== "string" || typeof parsed.key !== "string") {
+      return null;
+    }
+    if (window.location.pathname !== `/${parsed.slug}`) {
+      return null;
+    }
+    return parsed.key;
+  } catch (error) {
+    return null;
+  }
+}
+
 function readEncryptionKeyFromHash() {
   const match = window.location.hash.match(/key=([A-Za-z0-9_-]+)/);
-  return match ? match[1] : null;
+  if (match) {
+    return match[1];
+  }
+  const stored = takeStoredRevealKey();
+  if (stored) {
+    history.replaceState(null, "", window.location.pathname + window.location.search + `#key=${stored}`);
+    return stored;
+  }
+  return null;
 }
 
 function importAesKey(rawBytes) {

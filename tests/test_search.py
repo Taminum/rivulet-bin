@@ -8,13 +8,24 @@ from sqlalchemy import select
 from app.database import SessionLocal
 from app.main import app
 from app.models import Paste
-from tests.helpers import publish_paste, slug_from_success_redirect
+from app.services import REVEAL_GRANT_TTL_SECONDS
+from tests.helpers import extract_csrf_token, publish_paste, slug_from_success_redirect
 
 
 def test_burn_paste_hidden_from_search(client):
     marker = "burn-search-marker-7f3a"
     response = publish_paste(client, content=marker, title="Burn secret", expires="burn")
     slug = slug_from_success_redirect(response)
+
+    confirm = client.get(f"/{slug}")
+    assert confirm.status_code == 200
+    assert marker not in confirm.text
+    opened = client.post(
+        f"/open/{slug}",
+        data={"csrf_token": extract_csrf_token(confirm.text)},
+        follow_redirects=False,
+    )
+    assert opened.status_code == 303
 
     view = client.get(f"/{slug}")
     assert view.status_code == 200
@@ -25,6 +36,18 @@ def test_burn_paste_hidden_from_search(client):
     assert "Burn secret" not in search.text
     assert slug not in search.text
     assert "search-results" not in search.text
+
+    with SessionLocal() as session:
+        paste = session.scalar(select(Paste).where(Paste.slug == slug))
+        assert paste is not None
+        assert paste.view_count == 1
+        paste.last_viewed_at = datetime.now(timezone.utc) - timedelta(seconds=REVEAL_GRANT_TTL_SECONDS + 1)
+        session.commit()
+
+    search = client.get("/search", params={"q": marker})
+    assert search.status_code == 200
+    assert "Burn secret" not in search.text
+    assert slug not in search.text
 
     with SessionLocal() as session:
         assert session.scalar(select(Paste).where(Paste.slug == slug)) is None

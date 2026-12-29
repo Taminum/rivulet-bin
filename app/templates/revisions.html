@@ -29,7 +29,7 @@
                 <span>{{ revision.title or paste.slug }}</span>
             </div>
             <div class="revision-meta">
-                <span>{{ "Created" if revision.event == "created" else "Saved" }}</span>
+                <span>{{ "Created" if revision.event == "created" else ("Checklist updated" if revision.event == "toggled" else "Saved") }}</span>
                 <span>{{ '@' ~ revision.editor.username if revision.editor else 'Guest' }}</span>
                 <span>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') if revision.created_at else 'just now' }}</span>
             </div>

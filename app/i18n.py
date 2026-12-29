@@ -338,6 +338,11 @@ TRANSLATIONS["en"].update(
         "search.public_only": "Only public pastes are searchable. Unlisted, private, encrypted, expired, and view-limited pastes are excluded.",
         "common.new_paste": "New paste",
         "edit.shared_notice": "You joined this document as a collaborator.",
+        "reveal.eyebrow": "Confirm opening",
+        "reveal.title": "Open material",
+        "reveal.message_burn": "This material can be opened once. Opening it will consume the only view.",
+        "reveal.message_views": "This material can be opened {count} more times. Each opening consumes one view.",
+        "reveal.open_button": "Open",
     }
 )
 
@@ -668,6 +673,11 @@ TRANSLATIONS["ru"].update(
         "search.public_only": "В поиске участвуют только публичные документы. Скрытые, приватные, шифрованные, истёкшие и ограниченные по просмотрам документы исключены.",
         "common.new_paste": "Новый документ",
         "edit.shared_notice": "Вы присоединились к документу как коллаборатор.",
+        "reveal.eyebrow": "Подтверждение открытия",
+        "reveal.title": "Открыть материал",
+        "reveal.message_burn": "Этот материал можно открыть один раз. Открытие израсходует единственный просмотр.",
+        "reveal.message_views": "Этот материал можно открыть ещё {count} раз(а). Каждое открытие расходует один просмотр.",
+        "reveal.open_button": "Открыть",
     }
 )
 
