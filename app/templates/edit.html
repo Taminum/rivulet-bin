@@ -57,7 +57,7 @@
 <a href="{{ changes_url }}" class="nav-button" data-editor-link="changes" data-editor-form="edit-form" title="{{ t('common.changes') }} (Ctrl+Shift+L)">{{ t("common.changes") }}</a>
 <a href="{{ view_url }}" class="nav-button" data-editor-link="open" data-editor-form="edit-form" title="{{ t('common.open') }} (Ctrl+Shift+O)">{{ t("common.open") }}</a>
 {% if not paste.is_encrypted %}
-<button type="button" class="nav-button" data-preview-toggle title="{{ t('home.preview_toggle_title') }}">{{ t("common.preview") }}</button>
+<button type="button" class="nav-button" data-preview-toggle title="{{ t('home.preview_toggle_title') }}" hidden>{{ t("common.preview") }}</button>
 <button type="submit" form="edit-form" class="button primary nav-button" title="{{ t('common.save') }} (Ctrl+S)">{{ t("common.save") }}</button>
 {% else %}
 <button type="submit" form="edit-form" class="button primary nav-button" title="{{ t('common.save') }} (Ctrl+S)" data-encrypted-save disabled>{{ t("common.save") }}</button>

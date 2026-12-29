@@ -15,6 +15,11 @@ from pygments.lexers import TextLexer, get_lexer_by_name, guess_lexer
 from pygments.styles import get_all_styles
 from pygments.util import ClassNotFound
 
+from app.task_lists import (
+    inject_task_tokens,
+    render_task_tokens,
+    toggle_task_item,
+)
 from app.urls import normalize_external_url
 
 SLUG_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{3,64}$")
@@ -122,8 +127,9 @@ def decide_view_mode(content: str, requested_mode: str, syntax: str) -> tuple[bo
 
 
 def render_markdown(content: str) -> Markup:
+    prepared, task_nonce = inject_task_tokens(content)
     rendered = markdown.markdown(
-        content,
+        prepared,
         extensions=[
             "extra",
             "nl2br",
@@ -138,6 +144,7 @@ def render_markdown(content: str) -> Markup:
         protocols={"http", "https", "mailto"},
         strip=True,
     )
+    cleaned = render_task_tokens(cleaned, task_nonce)
     return Markup(cleaned)
 
 
@@ -174,40 +181,6 @@ def render_preview_html(content: str, syntax: str) -> Markup:
     )
 
 
-TASK_ITEM_RE = re.compile(r"^( {0,3}[-*+] \[)([ xX])(\].*)$")
-_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-
-
-def toggle_task_item(content: str, index: int) -> tuple[str, bool] | None:
-    lines = (content or "").split("\n")
-    in_fence = False
-    fence_char = ""
-    seen = 0
-    for i, line in enumerate(lines):
-        fence_match = _FENCE_RE.match(line)
-        if fence_match:
-            char = fence_match.group(1)[0]
-            if not in_fence:
-                in_fence, fence_char = True, char
-            elif char == fence_char:
-                in_fence = False
-            continue
-        if in_fence:
-            continue
-
-        match = TASK_ITEM_RE.match(line)
-        if not match:
-            continue
-        if seen == index:
-            was_checked = match.group(2).lower() == "x"
-            new_mark = " " if was_checked else "x"
-            lines[i] = match.group(1) + new_mark + match.group(3)
-            return "\n".join(lines), not was_checked
-        seen += 1
-
-    return None
-
-
 def normalize_pygments_theme(value: str | None) -> str:
     candidate = (value or "").strip().lower()
     return candidate if candidate in PYGMENTS_THEMES else DEFAULT_PYGMENTS_THEME
@@ -237,12 +210,75 @@ def _build_formatter(style: str) -> HtmlFormatter:
     return HtmlFormatter(nowrap=True)
 
 
+_WIKI_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def _mask_inline_code(line: str) -> str:
+    chars = list(line)
+    index = 0
+    length = len(line)
+    while index < length:
+        if line[index] != "`":
+            index += 1
+            continue
+        run_end = index
+        while run_end < length and line[run_end] == "`":
+            run_end += 1
+        run = line[index:run_end]
+        closing = line.find(run, run_end)
+        if closing == -1:
+            index = run_end
+            continue
+        for position in range(index, closing + len(run)):
+            chars[position] = " "
+        index = closing + len(run)
+    return "".join(chars)
+
+
 def extract_wiki_links(content: str) -> list[str]:
     seen: list[str] = []
-    for match in WIKI_LINK_RE.finditer(content or ""):
-        slug = match.group(1)
-        if slug not in seen:
-            seen.append(slug)
+    in_fence = False
+    fence_char = ""
+    fence_length = 0
+    visible_lines: list[str] = []
+    for raw_line in (content or "").split("\n"):
+        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+        stripped = line.lstrip()
+        fence_match = _WIKI_FENCE_RE.match(line)
+        if in_fence:
+            if fence_match and fence_match.group(1)[0] == fence_char and len(fence_match.group(1)) >= fence_length:
+                if not stripped[len(fence_match.group(1)) :].strip():
+                    in_fence = False
+            visible_lines.append("")
+            continue
+        if fence_match:
+            fence = fence_match.group(1)
+            in_fence = True
+            fence_char = fence[0]
+            fence_length = len(fence)
+            visible_lines.append("")
+            continue
+        visible_lines.append(line)
+
+    visible = "\n".join(visible_lines)
+    visible = re.sub(
+        r"<pre\b[^>]*>.*?</pre>",
+        lambda match: " " * len(match.group(0)),
+        visible,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    visible = re.sub(
+        r"<code\b[^>]*>.*?</code>",
+        lambda match: " " * len(match.group(0)),
+        visible,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    for line in visible.split("\n"):
+        masked = _mask_inline_code(line)
+        for match in WIKI_LINK_RE.finditer(masked):
+            slug = match.group(1)
+            if slug not in seen:
+                seen.append(slug)
     return seen
 
 

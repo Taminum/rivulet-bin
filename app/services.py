@@ -4,6 +4,7 @@ import base64
 import calendar
 import hashlib
 import hmac
+import html as html_module
 import http.client
 import ipaddress
 import json
@@ -73,7 +74,6 @@ from app.models import (
 from app.rendering import (
     DEFAULT_PYGMENTS_THEME,
     PYGMENTS_THEMES,
-    WIKI_LINK_RE,
     extract_wiki_links,
     generate_edit_key,
     generate_slug,
@@ -85,6 +85,8 @@ from app.rendering import (
     render_preview_html,
     validate_slug,
 )
+from app.syntaxes import SYNTAX_VALUES
+from app.task_lists import apply_task_editability, parse_task_items
 from app.urls import normalize_external_url
 from app.validation import (
     ValidationIssue,
@@ -137,70 +139,6 @@ logger = logging.getLogger(__name__)
 
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
 
-SYNTAX_OPTIONS = [
-    ("auto", "Auto detect"),
-    ("text", "Plain text"),
-    ("markdown", "Markdown"),
-    ("python", "Python"),
-    ("javascript", "JavaScript"),
-    ("typescript", "TypeScript"),
-    ("json", "JSON"),
-    ("bash", "Bash"),
-    ("shell", "Shell"),
-    ("html", "HTML"),
-    ("css", "CSS"),
-    ("sql", "SQL"),
-    ("yaml", "YAML"),
-    ("toml", "TOML"),
-    ("xml", "XML"),
-    ("java", "Java"),
-    ("c", "C"),
-    ("cpp", "C++"),
-    ("csharp", "C#"),
-    ("go", "Go"),
-    ("rust", "Rust"),
-    ("php", "PHP"),
-    ("ruby", "Ruby"),
-    ("swift", "Swift"),
-    ("kotlin", "Kotlin"),
-    ("scala", "Scala"),
-    ("r", "R"),
-    ("lua", "Lua"),
-    ("perl", "Perl"),
-    ("haskell", "Haskell"),
-    ("elixir", "Elixir"),
-    ("dart", "Dart"),
-    ("dockerfile", "Dockerfile"),
-    ("nginx", "Nginx"),
-    ("makefile", "Makefile"),
-    ("diff", "Diff"),
-    ("ini", "INI"),
-    ("properties", "Properties"),
-    ("lisp", "Lisp"),
-    ("fortran", "Fortran"),
-    ("assembly", "Assembly"),
-    ("powershell", "PowerShell"),
-    ("cuda", "CUDA"),
-    ("protobuf", "Protocol Buffers"),
-    ("graphql", "GraphQL"),
-    ("terraform", "Terraform"),
-    ("groovy", "Groovy"),
-    ("matlab", "MATLAB"),
-    ("ocaml", "OCaml"),
-    ("fsharp", "F#"),
-    ("clojure", "Clojure"),
-    ("scheme", "Scheme"),
-    ("julia", "Julia"),
-    ("typescriptreact", "TypeScript React"),
-    ("javascriptreact", "JavaScript React"),
-    ("cmake", "CMake"),
-    ("ansible", "Ansible"),
-    ("systemd", "Systemd"),
-    ("crontab", "Crontab"),
-    ("csv", "CSV"),
-    ("tsv", "TSV"),
-]
-
 MODE_OPTIONS = [
     ("auto", "Auto"),
     ("code", "Code / notes"),
@@ -208,7 +146,7 @@ MODE_OPTIONS = [
     ("link", "Short link"),
 ]
 
-VALID_SYNTAX_VALUES = {value for value, _ in SYNTAX_OPTIONS}
+VALID_SYNTAX_VALUES = set(SYNTAX_VALUES)
 
 VALID_MODE_VALUES = {value for value, _ in MODE_OPTIONS}
 
@@ -501,23 +439,13 @@ def _resolve_view_syntax(content: str, syntax: str, mode: str) -> str:
     if mode != "code" or syntax in {"markdown", "text"}:
         return syntax
 
+    if syntax != "auto":
+        return syntax
+
     detected = detect_syntax(content)
     if detected not in VALID_SYNTAX_VALUES:
         return syntax
-
-    if syntax == "auto":
-        return detected
-
-    structured_fallbacks = {
-        "css": {"json", "yaml"},
-        "javascript": {"json", "yaml"},
-        "typescript": {"json", "yaml"},
-        "yaml": {"json"},
-    }
-    if detected in structured_fallbacks.get(syntax, set()):
-        return detected
-
-    return syntax
+    return detected
 
 def _viewer_mode_label(view_mode: str, language: str = "en") -> str:
     labels = {
@@ -594,9 +522,48 @@ def _sync_wiki_links(session: Session, paste: Paste, content: str) -> None:
         if slug != paste.slug:
             session.add(PasteLink(source_paste_id=paste.id, target_slug=slug))
 
-_HTML_TAG_SPLIT_RE = re.compile(r"(<[^>]*>)")
+_HTML_TOKEN_RE = re.compile(r"(<[^>]*>|[^<]+)")
 _HTML_TAG_NAME_RE = re.compile(r"<\s*(/?)\s*([a-zA-Z0-9]+)")
 _WIKI_CODE_TAGS = {"code", "pre"}
+_WIKI_BLOCK_TAGS = {
+    "address",
+    "article",
+    "aside",
+    "blockquote",
+    "br",
+    "dd",
+    "div",
+    "dl",
+    "dt",
+    "figcaption",
+    "figure",
+    "footer",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "header",
+    "hr",
+    "li",
+    "main",
+    "nav",
+    "ol",
+    "p",
+    "pre",
+    "section",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "tr",
+    "ul",
+}
+_WIKI_LINK_HTML_RE = re.compile(r"^\[\[([a-zA-Z0-9_-]{3,64})(?:\|([^\]\n]+))?\]\]$")
+
 
 def _apply_wiki_links(
     html: str,
@@ -606,62 +573,101 @@ def _apply_wiki_links(
     *,
     language: str = "en",
 ) -> Markup:
-    slugs = {match.group(1) for match in WIKI_LINK_RE.finditer(html)}
-    if not slugs:
+    if "[[" not in html:
         return Markup(html)
 
-    candidates = session.scalars(
-        select(Paste).where(Paste.slug.in_(slugs), *active_paste_conditions())
-    ).all()
-    existing = {
-        paste.slug for paste in candidates if can_read_paste(paste, current_user, key)
-    }
+    existing_cache: dict[str, bool] = {}
 
-    def _replace(match: re.Match) -> str:
+    def _slug_exists(slug: str) -> bool:
+        if slug not in existing_cache:
+            candidate = session.scalar(
+                select(Paste).where(Paste.slug == slug, *active_paste_conditions())
+            )
+            existing_cache[slug] = bool(
+                candidate is not None and can_read_paste(candidate, current_user, key)
+            )
+        return existing_cache[slug]
+
+    def _render_link(raw: str) -> str | None:
+        match = _WIKI_LINK_HTML_RE.match(raw)
+        if not match:
+            return None
         slug = match.group(1)
-        label = (match.group(2) or slug).replace("<", "&lt;").replace(">", "&gt;")
-        if slug in existing:
+        raw_label = match.group(2)
+        label_source = html_module.unescape(raw_label) if raw_label is not None else slug
+        label = html_module.escape(label_source, quote=False)
+        if _slug_exists(slug):
             return f'<a class="wiki-link" href="/{slug}">{label}</a>'
         missing_title = str(escape(translate(language, "wiki.not_found")))
         return f'<span class="wiki-link-broken" title="{missing_title}">{label}</span>'
 
     parts: list[str] = []
+    pending: str | None = None
     code_depth = 0
-    for part in _HTML_TAG_SPLIT_RE.split(html):
-        if not part:
-            continue
-        if part.startswith("<") and part.endswith(">"):
-            tag_match = _HTML_TAG_NAME_RE.match(part)
+
+    def flush_pending() -> None:
+        nonlocal pending
+        if pending is not None:
+            parts.append(pending)
+            pending = None
+
+    def append_text(text: str) -> None:
+        nonlocal pending
+        index = 0
+        while index < len(text):
+            if pending is None:
+                start = text.find("[[", index)
+                if start == -1:
+                    parts.append(text[index:])
+                    return
+                if start > index:
+                    parts.append(text[index:start])
+                pending = "[["
+                index = start + 2
+                continue
+            close = text.find("]]", index)
+            newline = text.find("\n", index)
+            if newline != -1 and (close == -1 or newline < close):
+                pending += text[index:newline]
+                flush_pending()
+                index = newline
+                continue
+            if close == -1:
+                pending += text[index:]
+                if len(pending) > 1024:
+                    flush_pending()
+                return
+            pending += text[index : close + 2]
+            rendered = _render_link(pending)
+            parts.append(rendered if rendered is not None else pending)
+            pending = None
+            index = close + 2
+
+    for token in _HTML_TOKEN_RE.findall(html):
+        if token.startswith("<") and token.endswith(">"):
+            tag_match = _HTML_TAG_NAME_RE.match(token)
             if tag_match:
                 closing, tag_name = tag_match.group(1), tag_match.group(2).lower()
                 if tag_name in _WIKI_CODE_TAGS:
+                    if pending is not None:
+                        flush_pending()
                     code_depth = max(0, code_depth + (-1 if closing else 1))
-            parts.append(part)
-        elif code_depth == 0:
-            parts.append(WIKI_LINK_RE.sub(_replace, part))
+                elif pending is not None and tag_name in _WIKI_BLOCK_TAGS:
+                    flush_pending()
+            if pending is not None:
+                pending += token
+            else:
+                parts.append(token)
+        elif code_depth > 0:
+            parts.append(token)
         else:
-            parts.append(part)
+            append_text(token)
+
+    flush_pending()
     return Markup("".join(parts))
 
-TASK_LI_RE = re.compile(r"<li>(<p>)?\[([ xX])\](?:\s+|(?=<))")
-
 def _apply_task_lists(html: str, editable: bool) -> Markup:
-    counter = {"n": 0}
-
-    def _replace(match: re.Match) -> str:
-        p_open = match.group(1) or ""
-        checked = match.group(2).lower() == "x"
-        index = counter["n"]
-        counter["n"] += 1
-        attrs = " checked" if checked else ""
-        if not editable:
-            attrs += " disabled"
-        return (
-            f'<li class="task-list-item">{p_open}'
-            f'<input type="checkbox" class="task-checkbox" data-task-index="{index}"{attrs}> '
-        )
-
-    return Markup(TASK_LI_RE.sub(_replace, html))
+    return Markup(apply_task_editability(html, editable))
 
 def _paste_backlinks(
     session: Session,
@@ -2693,12 +2699,12 @@ def _excerpt_text(
     max_chars: int = 340,
     language: str = "en",
 ) -> str:
-    normalized = content.replace("\r\n", "\n").strip()
-    if not normalized:
+    normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    if not normalized.strip():
         return translate(language, "common.no_content")
 
     lines = normalized.split("\n")
-    excerpt = "\n".join(lines[:max_lines]).strip()
+    excerpt = "\n".join(lines[:max_lines])
     if len(lines) > max_lines or len(excerpt) > max_chars:
         excerpt = excerpt[:max_chars].rstrip() + "..."
     return excerpt
@@ -2708,8 +2714,6 @@ def _note_content_html(content: str, language: str = "en") -> Markup:
 
 def _note_preview_html(content: str, language: str = "en") -> Markup:
     return _note_rich_html(content, max_lines=6, max_chars=320, language=language)
-
-NOTE_TASK_RE = re.compile(r"^ {0,3}[-*+] \[([ xX])\](?:\s+(.*))?$")
 
 def _note_rich_html(
     content: str,
@@ -2726,22 +2730,20 @@ def _note_rich_html(
             language=language,
         )
     else:
-        normalized = content.replace("\r\n", "\n").strip() or translate(language, "common.no_content")
+        normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip("\n") or translate(language, "common.no_content")
 
+    task_items = {item.line_index: item for item in parse_task_items(normalized)}
     rendered_lines: list[str] = []
-    task_index = 0
-    for line in normalized.split("\n"):
-        match = NOTE_TASK_RE.match(line)
-        if match:
-            checked = match.group(1).lower() == "x"
-            label = _note_inline_html(match.group(2) or "")
-            checked_attr = " checked" if checked else ""
+    for line_index, line in enumerate(normalized.split("\n")):
+        item = task_items.get(line_index)
+        if item is not None:
+            label = _note_inline_html(line[item.marker_char_index + 2 :].lstrip(" \t"))
+            checked_attr = " checked" if item.checked else ""
             rendered_lines.append(
                 f'<span class="note-task-item">'
-                f'<input type="checkbox" class="task-checkbox" data-task-index="{task_index}"{checked_attr}> '
+                f'<input type="checkbox" class="task-checkbox" data-task-index="{item.index}"{checked_attr}> '
                 f'{label}</span>'
             )
-            task_index += 1
         else:
             rendered_lines.append(_note_inline_html(line))
 
