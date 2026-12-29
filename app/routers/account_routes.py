@@ -87,6 +87,27 @@ from app.services import (
 
 router = APIRouter()
 
+PROFILE_IMPORT_CHUNK_SIZE = 64 * 1024
+
+
+def _read_upload_bytes_limited(upload: UploadFile, limit: int) -> bytes | None:
+    chunks: list[bytes] = []
+    total = 0
+    stream = upload.file
+    try:
+        stream.seek(0)
+    except (AttributeError, OSError):
+        pass
+    while total <= limit:
+        chunk = stream.read(min(PROFILE_IMPORT_CHUNK_SIZE, limit + 1 - total))
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > limit:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
 
 @router.get("/account", response_class=HTMLResponse, name="account")
 def account(
@@ -95,6 +116,9 @@ def account(
     updated_tags: str | None = Query(default=None),
     notice: str | None = Query(default=None),
     imported: int | None = Query(default=None),
+    skipped: int | None = Query(default=None),
+    duplicates: int | None = Query(default=None),
+    conflicts: int | None = Query(default=None),
     tab: str | None = Query(default=None),
     tag: str | None = Query(default=None),
     q: str | None = Query(default=None),
@@ -123,6 +147,9 @@ def account(
         updated_tags=updated_tags,
         notice=notice,
         imported_count=imported,
+        import_skipped=skipped,
+        import_duplicates=duplicates,
+        import_conflicts=conflicts,
         bookmark_edit_id=bookmark_edit,
         note_edit_id=note_edit,
     )
@@ -309,7 +336,7 @@ def export_account_archive(
     return Response(content=body, media_type="application/json; charset=utf-8", headers=headers)
 
 @router.post("/account/import")
-async def import_account_archive(
+def import_account_archive(
     request: Request,
     section: str = Form(default="all"),
     archive: UploadFile | None = File(default=None),
@@ -357,7 +384,17 @@ async def import_account_archive(
             import_error=translate(current_language, "settings.error_file_missing"),
         )
 
-    payload_bytes = await archive.read()
+    payload_bytes = _read_upload_bytes_limited(archive, PROFILE_IMPORT_LIMIT)
+    if payload_bytes is None:
+        return _render_account_page(
+            request,
+            session,
+            settings,
+            current_user,
+            active_tab="settings",
+            import_form={"section": normalized_section},
+            import_error=translate(current_language, "settings.error_file_large"),
+        )
     if not payload_bytes:
         return _render_account_page(
             request,
@@ -368,20 +405,10 @@ async def import_account_archive(
             import_form={"section": normalized_section},
             import_error=translate(current_language, "settings.error_file_missing"),
         )
-    if len(payload_bytes) > PROFILE_IMPORT_LIMIT:
-        return _render_account_page(
-            request,
-            session,
-            settings,
-            current_user,
-            active_tab="settings",
-            import_form={"section": normalized_section},
-            import_error=translate(current_language, "settings.error_file_large"),
-        )
 
     try:
         payload = json.loads(payload_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
         return _render_account_page(
             request,
             session,
@@ -393,7 +420,7 @@ async def import_account_archive(
         )
 
     try:
-        imported_count = _import_profile_payload(session, settings, current_user, payload, normalized_section)
+        report = _import_profile_payload(session, settings, current_user, payload, normalized_section)
     except ValueError as exc:
         return _render_account_page(
             request,
@@ -405,7 +432,7 @@ async def import_account_archive(
             import_error=str(exc),
         )
 
-    if imported_count <= 0:
+    if report.imported <= 0 and report.duplicates <= 0 and report.skipped <= 0:
         return _render_account_page(
             request,
             session,
@@ -416,8 +443,15 @@ async def import_account_archive(
             import_error=translate(current_language, "settings.error_import_empty"),
         )
 
-    redirect_url = _build_account_redirect_url(request, "settings", notice="import_completed")
-    redirect_url = f"{redirect_url}&imported={imported_count}"
+    redirect_url = _build_account_redirect_url(
+        request,
+        "settings",
+        notice="import_completed",
+        imported=report.imported,
+        skipped=report.skipped,
+        duplicates=report.duplicates,
+        conflicts=report.conflicts,
+    )
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
     _set_preference_cookies(response, current_user, request)
     return response

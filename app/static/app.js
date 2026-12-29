@@ -1550,8 +1550,12 @@ document.addEventListener("change", (event) => {
 
 // --- Zero-knowledge encrypted pastes ---------------------------------------
 // The AES-GCM key never leaves the browser: it travels only in the URL
-// fragment (#key=...), which is not sent to the server.
-const ENC_KEY_STORAGE = "rivulet-enc-key";
+// fragment (#key=...), which is not sent to the server. Keys remembered for
+// convenience in sessionStorage are scoped to one paste slug and cleared
+// after use, so a key for one paste is never reused for another.
+const ENC_KEY_PREFIX = "rivulet-enc-key:";
+const ENC_PENDING_KEY = `${ENC_KEY_PREFIX}pending`;
+const ENC_SLUG_KEY_PREFIX = `${ENC_KEY_PREFIX}paste:`;
 const REVEAL_KEY_STORAGE = "rivulet-reveal-key";
 
 const revealForm = document.querySelector("[data-reveal-form]");
@@ -1569,6 +1573,71 @@ if (revealForm) {
     }
   });
 }
+
+function readSessionValue(name) {
+  try {
+    return sessionStorage.getItem(name);
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionValue(name, value) {
+  try {
+    sessionStorage.setItem(name, value);
+  } catch {
+    // sessionStorage may be unavailable; the key then lives only in the URL fragment.
+  }
+}
+
+function removeSessionValue(name) {
+  try {
+    sessionStorage.removeItem(name);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function encryptionKeyForSlug(slug) {
+  return slug ? readSessionValue(`${ENC_SLUG_KEY_PREFIX}${slug}`) : null;
+}
+
+function rememberEncryptionKeyForSlug(slug, key) {
+  if (slug && key) {
+    writeSessionValue(`${ENC_SLUG_KEY_PREFIX}${slug}`, key);
+  }
+}
+
+function rememberPendingEncryptionKey(key) {
+  if (key) {
+    writeSessionValue(ENC_PENDING_KEY, key);
+  }
+}
+
+function clearPendingEncryptionKey() {
+  removeSessionValue(ENC_PENDING_KEY);
+}
+
+function clearEncryptionSession(keepSlug = null) {
+  try {
+    const keepName = keepSlug ? `${ENC_SLUG_KEY_PREFIX}${keepSlug}` : null;
+    const stale = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const name = sessionStorage.key(i);
+      if (name && name.startsWith(ENC_KEY_PREFIX) && name !== keepName) {
+        stale.push(name);
+      }
+    }
+    for (const name of stale) {
+      sessionStorage.removeItem(name);
+    }
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+// Older builds stored a single global key; drop it so it can never be reused.
+removeSessionValue("rivulet-enc-key");
 
 function bufToBase64(buf) {
   const bytes = new Uint8Array(buf);
@@ -1664,18 +1733,27 @@ async function decryptFromPayload(payloadB64, keyB64Url) {
 
 for (const form of forms) {
   const encryptToggle = form.querySelector("[data-encrypt-toggle]");
-  const isEncryptedEdit = form.dataset.encrypted === "true";
-  if (!encryptToggle && !isEncryptedEdit) {
+  if (!encryptToggle || form.dataset.encrypted === "true") {
+    continue;
+  }
+  const textarea = form.querySelector(".editor-source");
+  if (!textarea) {
     continue;
   }
 
   let encryptedReady = false;
+  let submitting = false;
   form.addEventListener("submit", (event) => {
     if (encryptedReady) {
       return;
     }
-    const wantEncrypt = isEncryptedEdit || (encryptToggle && encryptToggle.checked && !encryptToggle.disabled);
+    if (submitting) {
+      event.preventDefault();
+      return;
+    }
+    const wantEncrypt = encryptToggle.checked && !encryptToggle.disabled;
     if (!wantEncrypt) {
+      clearPendingEncryptionKey();
       return;
     }
     if (!window.crypto || !window.crypto.subtle) {
@@ -1685,24 +1763,13 @@ for (const form of forms) {
     }
 
     event.preventDefault();
+    submitting = true;
     (async () => {
-      const textarea = form.querySelector(".editor-source");
       const plaintext = textarea.value;
-      let keyB64Url;
-      let key;
-      if (isEncryptedEdit) {
-        keyB64Url = readEncryptionKeyFromHash();
-        if (!keyB64Url) {
-          window.alert("Missing #key= fragment - open the edit link that contains the encryption key.");
-          return;
-        }
-        key = await importAesKey(base64UrlToBytes(keyB64Url));
-      } else {
-        key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
-        keyB64Url = base64UrlEncode(await crypto.subtle.exportKey("raw", key));
-      }
-
-      textarea.value = await encryptToPayload(plaintext, key);
+      const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+      const keyB64Url = base64UrlEncode(await crypto.subtle.exportKey("raw", key));
+      const ciphertext = await encryptToPayload(plaintext, key);
+      textarea.value = ciphertext;
       if (!form.querySelector('input[name="encrypted"]')) {
         const hidden = document.createElement("input");
         hidden.type = "hidden";
@@ -1710,7 +1777,7 @@ for (const form of forms) {
         hidden.value = "true";
         form.appendChild(hidden);
       }
-      sessionStorage.setItem(ENC_KEY_STORAGE, keyB64Url);
+      rememberPendingEncryptionKey(keyB64Url);
       encryptedReady = true;
       // CodeMirror monkey-patches form.submit() to re-save the editor's
       // plaintext into the textarea; call the native submit to keep the
@@ -1718,6 +1785,7 @@ for (const form of forms) {
       HTMLFormElement.prototype.submit.call(form);
     })().catch((error) => {
       console.error("Encryption failed", error);
+      submitting = false;
       window.alert("Encryption failed - the paste was not sent.");
     });
   });
@@ -1747,24 +1815,157 @@ if (encryptedView) {
 const encryptedEditForm = document.querySelector('form[data-encrypted="true"]');
 if (encryptedEditForm) {
   const textarea = encryptedEditForm.querySelector(".editor-source");
-  const keyB64Url = readEncryptionKeyFromHash();
+  const statusNode = document.querySelector("[data-encrypted-edit-status]");
+  const saveButton = document.querySelector("[data-encrypted-save]");
+  const slug = encryptedEditForm.dataset.pasteSlug || "";
+  const decryptingText = statusNode?.dataset.decryptingText || "Decrypting...";
+  const missingKeyText = statusNode?.dataset.missingKeyText || "Missing #key= fragment - open the edit link that contains the encryption key to edit this paste.";
+  const badKeyText = statusNode?.dataset.badKeyText || "Decryption failed - the key in the link does not match this paste.";
+  const pendingText = statusNode?.dataset.pendingText || "Wait until the encrypted paste is decrypted before saving.";
+  const encryptFailedText = statusNode?.dataset.encryptFailedText || "Encryption failed - the paste was not sent.";
+
+  let decryptState = "pending";
+  let decryptKey = null;
+  let decryptKeyB64Url = null;
+  let encryptedReady = false;
+  let submitting = false;
+
+  const setStatus = (message) => {
+    if (!statusNode) {
+      return;
+    }
+    statusNode.textContent = message || "";
+    statusNode.hidden = !message;
+  };
+  const setLocked = (locked) => {
+    if (textarea) {
+      textarea.readOnly = locked;
+    }
+    if (saveButton) {
+      saveButton.disabled = locked;
+    }
+  };
+
+  setLocked(true);
+  const keyB64Url = readEncryptionKeyFromHash() || encryptionKeyForSlug(slug);
   if (!keyB64Url) {
-    window.alert("Missing #key= fragment - open the edit link that contains the encryption key to edit this paste.");
+    decryptState = "missing";
+    setLocked(true);
+    setStatus(missingKeyText);
+    window.alert(missingKeyText);
   } else if (textarea) {
+    setStatus(decryptingText);
     decryptFromPayload(textarea.value, keyB64Url)
-      .then((plain) => {
+      .then(async (plain) => {
+        decryptKey = await importAesKey(base64UrlToBytes(keyB64Url));
+        decryptKeyB64Url = keyB64Url;
         textarea.value = plain;
+        decryptState = "decrypted";
+        rememberEncryptionKeyForSlug(slug, keyB64Url);
+        setLocked(false);
+        setStatus("");
       })
       .catch(() => {
-        window.alert("Decryption failed - the key in the link does not match this paste.");
+        decryptState = "failed";
+        setLocked(true);
+        setStatus(badKeyText);
+        window.alert(badKeyText);
       });
+  } else {
+    decryptState = "failed";
+    setLocked(true);
+    setStatus(badKeyText);
   }
+
+  encryptedEditForm.addEventListener("submit", (event) => {
+    if (encryptedReady) {
+      return;
+    }
+    event.preventDefault();
+    if (decryptState !== "decrypted" || !decryptKey || !textarea) {
+      const message = decryptState === "missing" ? missingKeyText : decryptState === "failed" ? badKeyText : pendingText;
+      setStatus(message);
+      if (decryptState !== "pending") {
+        window.alert(message);
+      }
+      return;
+    }
+    if (submitting) {
+      return;
+    }
+    submitting = true;
+    (async () => {
+      const plaintext = textarea.value;
+      const ciphertext = await encryptToPayload(plaintext, decryptKey);
+      textarea.value = ciphertext;
+      if (!encryptedEditForm.querySelector('input[name="encrypted"]')) {
+        const hidden = document.createElement("input");
+        hidden.type = "hidden";
+        hidden.name = "encrypted";
+        hidden.value = "true";
+        encryptedEditForm.appendChild(hidden);
+      }
+      rememberPendingEncryptionKey(decryptKeyB64Url);
+      rememberEncryptionKeyForSlug(slug, decryptKeyB64Url);
+      if (window.location.hash) {
+        const baseAction = (encryptedEditForm.getAttribute("action") || "").split("#")[0];
+        encryptedEditForm.setAttribute("action", `${baseAction}${window.location.hash}`);
+      }
+      encryptedReady = true;
+      HTMLFormElement.prototype.submit.call(encryptedEditForm);
+    })().catch((error) => {
+      console.error("Encryption failed", error);
+      submitting = false;
+      setStatus(encryptFailedText);
+      window.alert(encryptFailedText);
+    });
+  });
 }
 
 const successEncrypted = document.querySelector("[data-success-encrypted]");
 if (successEncrypted) {
-  const keyB64Url = sessionStorage.getItem(ENC_KEY_STORAGE) || readEncryptionKeyFromHash();
-  if (keyB64Url) {
+  const slug = successEncrypted.dataset.successSlug || "";
+  const payloadNode = successEncrypted.querySelector("[data-encrypted-payload]");
+  const ciphertext = payloadNode ? payloadNode.textContent.trim() : "";
+  (async () => {
+    const verify = async (candidate) => {
+      if (!candidate || !ciphertext) {
+        return false;
+      }
+      try {
+        await decryptFromPayload(ciphertext, candidate);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    let keyB64Url = readEncryptionKeyFromHash();
+    if (!(await verify(keyB64Url))) {
+      keyB64Url = null;
+      const candidates = [];
+      const stored = encryptionKeyForSlug(slug);
+      if (stored) {
+        candidates.push(stored);
+      }
+      const pending = readSessionValue(ENC_PENDING_KEY);
+      if (pending && !candidates.includes(pending)) {
+        candidates.push(pending);
+      }
+      for (const candidate of candidates) {
+        if (await verify(candidate)) {
+          keyB64Url = candidate;
+          break;
+        }
+      }
+      if (!keyB64Url) {
+        if (pending) {
+          clearPendingEncryptionKey();
+        }
+        return;
+      }
+    }
+    clearEncryptionSession(slug);
+    rememberEncryptionKeyForSlug(slug, keyB64Url);
     const fragment = `#key=${keyB64Url}`;
     history.replaceState(null, "", window.location.pathname + window.location.search + fragment);
     for (const input of successEncrypted.querySelectorAll(".inline-copy input[readonly]")) {
@@ -1783,5 +1984,5 @@ if (successEncrypted) {
         link.href += fragment;
       }
     }
-  }
+  })();
 }

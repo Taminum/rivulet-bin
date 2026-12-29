@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
 {% block content %}
-<section class="surface surface-narrow"{% if paste.is_encrypted %} data-success-encrypted{% endif %}>
+<section class="surface surface-narrow"{% if paste.is_encrypted %} data-success-encrypted data-success-slug="{{ paste.slug }}"{% endif %}>
     <h1>{{ paste.title or paste.slug }}</h1>
     <p class="mini-note">
         {% if paste.is_url %}{{ t("success.short_link_ready") }}{% else %}{{ t("success.paste_saved") }}{% endif %}
@@ -14,6 +14,7 @@
         This paste is encrypted. The links below include the decryption key after <code>#key=</code> -
         it is shown once and never stored on the server. Save the full link now: it cannot be recovered.
     </p>
+    <pre hidden data-encrypted-payload>{{ paste.content }}</pre>
     {% endif %}
     {% if tags %}
     <div class="tag-list">

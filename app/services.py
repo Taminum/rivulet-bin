@@ -7,6 +7,7 @@ import hmac
 import http.client
 import ipaddress
 import json
+import logging
 import re
 import secrets
 import socket
@@ -92,6 +93,7 @@ from collections import (
     Counter,
     defaultdict,
 )
+from dataclasses import dataclass
 from datetime import (
     date,
     datetime,
@@ -127,6 +129,8 @@ from urllib.parse import (
     urljoin,
     urlparse,
 )
+
+logger = logging.getLogger(__name__)
 
 
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
@@ -234,7 +238,36 @@ BOOKMARK_URL_LIMIT = 2048
 
 PROFILE_IMPORT_LIMIT = 25_000_000
 
+PROFILE_ARCHIVE_VERSION = 2
+
+PROFILE_SUPPORTED_ARCHIVE_VERSIONS = (1, 2)
+
+PROFILE_IMPORT_MAX_ITEMS_PER_SECTION = 1000
+
+PROFILE_IMPORT_MAX_REVISIONS_PER_PASTE = 200
+
+PROFILE_IMPORT_MAX_TOTAL_REVISIONS = 5000
+
+PROFILE_IMPORT_MAX_EXPIRE_VIEWS = 1_000_000
+
 PROFILE_EXPORT_SECTIONS = ("all", "saved", "shared", "bookmarks", "notes", "links")
+
+PROFILE_EXPORT_EXCLUDED_FIELDS = (
+    "edit_key",
+    "encryption_key",
+    "view_count",
+    "last_viewed_at",
+    "owner_id",
+    "collaborator_memberships",
+)
+
+
+@dataclass
+class ProfileImportReport:
+    imported: int = 0
+    skipped: int = 0
+    duplicates: int = 0
+    conflicts: int = 0
 
 NOTE_INLINE_TOKEN_RE = re.compile(
     r"https?://[^\s<]+|(?<![\w/])/(?:[A-Za-z0-9][\w-]*)(?:/(?:[A-Za-z0-9][\w-]*))*"
@@ -907,6 +940,9 @@ def _render_account_page(
     import_form: dict[str, str] | None = None,
     import_error: str | None = None,
     imported_count: int | None = None,
+    import_skipped: int | None = None,
+    import_duplicates: int | None = None,
+    import_conflicts: int | None = None,
     password_error: str | None = None,
     account_delete_error: str | None = None,
     status_code: int = status.HTTP_200_OK,
@@ -1108,7 +1144,16 @@ def _render_account_page(
             clear_search_url=_account_url(request, normalized_tab, normalized_tag, created=normalized_created, month=normalized_month),
             clear_date_url=_account_url(request, normalized_tab, normalized_tag, search_query=normalized_search, month=normalized_month),
             clear_all_filters_url=_account_url(request, normalized_tab, month=normalized_month),
-            account_message=_account_message(language, deleted, updated_tags, notice, imported_count),
+            account_message=_account_message(
+                language,
+                deleted,
+                updated_tags,
+                notice,
+                imported_count,
+                import_skipped=import_skipped,
+                import_duplicates=import_duplicates,
+                import_conflicts=import_conflicts,
+            ),
             create_item_label=create_action["label"] if create_action else "",
             create_item_url=create_action["url"] if create_action else "",
             show_create_item_button=create_action is not None,
@@ -1209,22 +1254,94 @@ def _serialize_datetime(value: datetime | None) -> str | None:
     return value.isoformat()
 
 def _parse_archive_datetime(value: object) -> datetime | None:
-    if not value:
+    if not isinstance(value, str) or not value.strip():
         return None
     try:
-        parsed = datetime.fromisoformat(str(value))
+        parsed = datetime.fromisoformat(value.strip())
     except ValueError:
         return None
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=timezone.utc)
     return parsed
 
-def _normalize_import_tags_from_payload(value: object) -> list[str]:
-    if isinstance(value, list):
-        return _normalize_tags(" ".join(str(item) for item in value))
+def _is_int_value(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+def _parse_optional_text(value: object, *, max_length: int | None = None) -> tuple[bool, str | None]:
+    if value is None:
+        return True, None
+    if not isinstance(value, str):
+        return False, None
+    cleaned = value.strip()
+    if max_length is not None:
+        cleaned = cleaned[:max_length]
+    return True, cleaned or None
+
+def _parse_required_text(value: object) -> tuple[bool, str]:
+    if not isinstance(value, str):
+        return False, ""
+    return True, value
+
+def _parse_import_tags(value: object) -> tuple[bool, list[str]]:
+    if value is None:
+        return True, []
     if isinstance(value, str):
-        return _normalize_tags(value)
-    return []
+        return True, _normalize_tags(value)
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return True, _normalize_tags(" ".join(value))
+    return False, []
+
+def _parse_import_bool(value: object) -> tuple[bool, bool]:
+    if value is None:
+        return True, False
+    if isinstance(value, bool):
+        return True, value
+    return False, False
+
+def _parse_expire_at(value: object) -> tuple[bool, datetime | None]:
+    if value is None or value == "":
+        return True, None
+    if not isinstance(value, str):
+        return False, None
+    parsed = _parse_archive_datetime(value)
+    if parsed is None:
+        return False, None
+    return True, parsed
+
+def _parse_expire_after_views(value: object) -> tuple[bool, int | None]:
+    if value is None:
+        return True, None
+    if not _is_int_value(value) or value < 1 or value > PROFILE_IMPORT_MAX_EXPIRE_VIEWS:
+        return False, None
+    return True, value
+
+def _parse_import_stickers(value: object) -> tuple[bool, list[str]]:
+    if value is None:
+        return True, []
+    if not isinstance(value, list):
+        return False, []
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            return False, []
+        text = item.strip()[:MAX_STICKER_LENGTH]
+        if text:
+            cleaned.append(text)
+        if len(cleaned) >= MAX_STICKERS_PER_PASTE:
+            break
+    return True, cleaned
+
+def _parse_revision_number(value: object) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.isdigit():
+            number = int(stripped)
+            return number if number > 0 else None
+    return None
 
 def _export_revision_data(revision: PasteRevision) -> dict[str, object]:
     return {
@@ -1238,6 +1355,16 @@ def _export_revision_data(revision: PasteRevision) -> dict[str, object]:
         "created_at": _serialize_datetime(revision.created_at),
     }
 
+def _export_paste_links(paste: Paste) -> list[str]:
+    if bool(paste.is_encrypted) or paste.view_mode != "markdown":
+        return []
+    return extract_wiki_links(paste.content)
+
+def _export_paste_stickers(paste: Paste) -> list[str]:
+    if bool(paste.is_encrypted):
+        return []
+    return [sticker.text for sticker in paste.stickers]
+
 def _export_paste_data(paste: Paste) -> dict[str, object]:
     revisions = sorted(paste.revisions, key=lambda item: item.revision_number)
     return {
@@ -1250,6 +1377,10 @@ def _export_paste_data(paste: Paste) -> dict[str, object]:
         "is_encrypted": bool(paste.is_encrypted),
         "visibility": paste_visibility(paste),
         "tags": _paste_tags(paste),
+        "stickers": _export_paste_stickers(paste),
+        "links": _export_paste_links(paste),
+        "expire_at": _serialize_datetime(paste.expire_at),
+        "expire_after_views": paste.expire_after_views,
         "creator_username": paste.creator.username if paste.creator else None,
         "last_editor_username": paste.last_editor.username if paste.last_editor else None,
         "created_at": _serialize_datetime(paste.created_at),
@@ -1279,7 +1410,12 @@ def _export_note_data(note: Note) -> dict[str, object]:
 def _build_profile_export_payload(session: Session, current_user: User, section: str) -> dict[str, object]:
     owned_pastes = session.scalars(
         select(Paste)
-        .options(joinedload(Paste.creator), joinedload(Paste.last_editor), selectinload(Paste.revisions).joinedload(PasteRevision.editor))
+        .options(
+            joinedload(Paste.creator),
+            joinedload(Paste.last_editor),
+            selectinload(Paste.revisions).joinedload(PasteRevision.editor),
+            selectinload(Paste.stickers),
+        )
         .where(Paste.owner_id == current_user.id, *active_paste_conditions())
         .order_by(Paste.updated_at.desc(), Paste.created_at.desc())
     ).all()
@@ -1289,6 +1425,7 @@ def _build_profile_export_payload(session: Session, current_user: User, section:
             joinedload(PasteCollaborator.paste).joinedload(Paste.creator),
             joinedload(PasteCollaborator.paste).joinedload(Paste.last_editor),
             joinedload(PasteCollaborator.paste).selectinload(Paste.revisions).joinedload(PasteRevision.editor),
+            joinedload(PasteCollaborator.paste).selectinload(Paste.stickers),
         )
         .where(PasteCollaborator.user_id == current_user.id)
         .order_by(PasteCollaborator.joined_at.desc())
@@ -1323,62 +1460,125 @@ def _build_profile_export_payload(session: Session, current_user: User, section:
     exported_sections = sections if section == "all" else {section: sections.get(section, [])}
     return {
         "app": "rivulet-bin",
-        "version": 1,
+        "version": PROFILE_ARCHIVE_VERSION,
         "section": section,
         "exported_at": _serialize_datetime(datetime.now(timezone.utc)),
         "user": {
             "username": current_user.username,
             "preferred_language": normalize_language(current_user.preferred_language),
             "theme_preference": normalize_theme_preference(current_user.theme_preference),
+            "pygments_theme": normalize_pygments_theme(current_user.pygments_theme),
         },
         "sections": exported_sections,
+        "manifest": {
+            "excluded": list(PROFILE_EXPORT_EXCLUDED_FIELDS),
+            "notes": {
+                "encryption_key": (
+                    "Encrypted pastes are exported as ciphertext only. The AES-GCM key lives in the "
+                    "URL fragment, is never stored on the server, and is not part of this archive."
+                ),
+                "edit_key": (
+                    "Edit keys are secrets and are not exported. Restored items receive new edit keys."
+                ),
+                "shared": (
+                    "Shared pastes are restored as shared copies without transferring ownership."
+                ),
+                "view_state": "View counts and last-viewed timestamps are server state and are not exported.",
+            },
+        },
     }
 
-def _restore_paste_revisions(session: Session, paste: Paste, revisions_payload: object, current_user: User) -> None:
+def _restore_paste_revisions(
+    session: Session,
+    paste: Paste,
+    revisions_payload: object,
+    current_user: User,
+    settings: Settings,
+    report: ProfileImportReport,
+    revision_budget: dict[str, int],
+) -> None:
     if not isinstance(revisions_payload, list):
         _record_revision(session, paste, current_user, event="created")
         return
 
-    seen_numbers: set[int] = set()
-    restored_any = False
-    for raw_revision in sorted(
-        (item for item in revisions_payload if isinstance(item, dict)),
-        key=lambda item: int(item.get("revision_number", 0) or 0),
-    ):
-        try:
-            revision_number = int(raw_revision.get("revision_number", 0) or 0)
-        except (TypeError, ValueError):
+    candidates: list[tuple[int, dict]] = []
+    for raw_revision in revisions_payload:
+        if not isinstance(raw_revision, dict):
+            report.skipped += 1
             continue
-        if revision_number <= 0 or revision_number in seen_numbers:
+        revision_number = _parse_revision_number(raw_revision.get("revision_number"))
+        if revision_number is None:
+            report.skipped += 1
             continue
+        candidates.append((revision_number, raw_revision))
+    candidates.sort(key=lambda item: item[0])
 
-        seen_numbers.add(revision_number)
+    seen_numbers: set[int] = set()
+    restored = 0
+    for revision_number, raw_revision in candidates:
+        if revision_number in seen_numbers:
+            report.skipped += 1
+            continue
+        if restored >= PROFILE_IMPORT_MAX_REVISIONS_PER_PASTE or revision_budget["remaining"] <= 0:
+            report.skipped += 1
+            continue
+        raw_content = raw_revision.get("content")
+        if raw_content is None:
+            content = paste.content
+        elif isinstance(raw_content, str):
+            content = raw_content
+        else:
+            report.skipped += 1
+            continue
+        if len(content) > settings.max_content_size:
+            report.skipped += 1
+            continue
+        title_ok, title = _parse_optional_text(raw_revision.get("title"), max_length=120)
+        if not title_ok:
+            report.skipped += 1
+            continue
+        raw_event = raw_revision.get("event")
+        if isinstance(raw_event, str) and raw_event.strip().lower() in {"created", "saved"}:
+            event = raw_event.strip().lower()
+        else:
+            event = "saved"
+        syntax = paste.syntax
+        raw_syntax = raw_revision.get("syntax")
+        if isinstance(raw_syntax, str):
+            candidate_syntax = raw_syntax.strip().lower()
+            if candidate_syntax in VALID_SYNTAX_VALUES:
+                syntax = candidate_syntax
+        view_mode = paste.view_mode
+        raw_view_mode = raw_revision.get("view_mode")
+        if isinstance(raw_view_mode, str):
+            candidate_view_mode = raw_view_mode.strip().lower()
+            if candidate_view_mode in VALID_MODE_VALUES:
+                view_mode = candidate_view_mode
+        raw_editor = raw_revision.get("editor_username")
+        editor_id = (
+            current_user.id
+            if isinstance(raw_editor, str) and raw_editor.strip().lower() == current_user.username
+            else None
+        )
         revision_created_at = _parse_archive_datetime(raw_revision.get("created_at")) or paste.created_at
-        editor_username = str(raw_revision.get("editor_username") or "").strip().lower()
         session.add(
             PasteRevision(
                 paste_id=paste.id,
                 revision_number=revision_number,
-                event=str(raw_revision.get("event") or "saved")[:24],
-                title=(str(raw_revision.get("title") or "").strip()[:120] or None),
-                content=str(raw_revision.get("content") or paste.content),
-                syntax=(
-                    str(raw_revision.get("syntax") or paste.syntax).strip().lower()
-                    if str(raw_revision.get("syntax") or paste.syntax).strip().lower() in VALID_SYNTAX_VALUES
-                    else paste.syntax
-                ),
-                view_mode=(
-                    str(raw_revision.get("view_mode") or paste.view_mode).strip().lower()
-                    if str(raw_revision.get("view_mode") or paste.view_mode).strip().lower() in VALID_MODE_VALUES
-                    else paste.view_mode
-                ),
-                editor_id=current_user.id if editor_username == current_user.username else None,
+                event=event,
+                title=title,
+                content=content,
+                syntax=syntax,
+                view_mode=view_mode,
+                editor_id=editor_id,
                 created_at=revision_created_at,
             )
         )
-        restored_any = True
+        seen_numbers.add(revision_number)
+        restored += 1
+        revision_budget["remaining"] -= 1
 
-    if not restored_any:
+    if restored == 0:
         _record_revision(session, paste, current_user, event="created")
 
 def _import_paste_items(
@@ -1388,59 +1588,154 @@ def _import_paste_items(
     items_payload: object,
     *,
     shared: bool,
-) -> int:
+    report: ProfileImportReport,
+    revision_budget: dict[str, int],
+) -> None:
     if not isinstance(items_payload, list):
-        return 0
+        return
 
-    imported = 0
     for raw_item in items_payload:
         if not isinstance(raw_item, dict):
+            report.skipped += 1
             continue
 
-        content = str(raw_item.get("content") or "")
-        if not content.strip():
+        content_ok, content = _parse_required_text(raw_item.get("content"))
+        if not content_ok or not content.strip():
+            report.skipped += 1
+            continue
+        if len(content) > settings.max_content_size:
+            report.skipped += 1
             continue
 
-        desired_slug = normalize_slug(str(raw_item.get("slug") or ""))
-        claimed_slug = _claim_slug(session, settings, desired_slug) if desired_slug else None
-        slug = claimed_slug or _claim_slug(session, settings, "")
+        title_ok, title = _parse_optional_text(raw_item.get("title"), max_length=120)
+        if not title_ok:
+            report.skipped += 1
+            continue
+        tags_ok, tags = _parse_import_tags(raw_item.get("tags"))
+        if not tags_ok:
+            report.skipped += 1
+            continue
+        encrypted_ok, is_encrypted = _parse_import_bool(raw_item.get("is_encrypted"))
+        if not encrypted_ok:
+            report.skipped += 1
+            continue
+        is_url_flag_ok, is_url_flag = _parse_import_bool(raw_item.get("is_url"))
+        if not is_url_flag_ok:
+            report.skipped += 1
+            continue
+        raw_links = raw_item.get("links")
+        if raw_links is not None and (
+            not isinstance(raw_links, list) or not all(isinstance(item, str) for item in raw_links)
+        ):
+            report.skipped += 1
+            continue
+
+        syntax = "auto"
+        raw_syntax = raw_item.get("syntax")
+        if raw_syntax is not None:
+            if not isinstance(raw_syntax, str):
+                report.skipped += 1
+                continue
+            candidate_syntax = raw_syntax.strip().lower()
+            syntax = candidate_syntax if candidate_syntax in VALID_SYNTAX_VALUES else "auto"
+
+        view_mode = "link" if is_url_flag else "code"
+        raw_view_mode = raw_item.get("view_mode")
+        if raw_view_mode is not None:
+            if not isinstance(raw_view_mode, str):
+                report.skipped += 1
+                continue
+            candidate_view_mode = raw_view_mode.strip().lower()
+            if candidate_view_mode in VALID_MODE_VALUES and candidate_view_mode != "auto":
+                view_mode = candidate_view_mode
+
+        if is_encrypted:
+            syntax = "text"
+            view_mode = "code"
+            is_url = False
+        elif is_url_flag or view_mode == "link":
+            normalized_url = normalize_external_url(content)
+            if normalized_url is None:
+                report.skipped += 1
+                continue
+            content = normalized_url
+            is_url = True
+            view_mode = "link"
+        else:
+            is_url = False
+            if view_mode not in {"code", "markdown"}:
+                view_mode = "code"
+
+        expire_ok, expire_at = _parse_expire_at(raw_item.get("expire_at"))
+        if not expire_ok:
+            report.skipped += 1
+            continue
+        if expire_at is not None and expire_at <= datetime.now(timezone.utc):
+            report.skipped += 1
+            continue
+        views_ok, expire_after_views = _parse_expire_after_views(raw_item.get("expire_after_views"))
+        if not views_ok:
+            report.skipped += 1
+            continue
+        stickers_ok, stickers = _parse_import_stickers(raw_item.get("stickers"))
+        if not stickers_ok:
+            report.skipped += 1
+            continue
+        if is_encrypted:
+            stickers = []
+
+        raw_visibility = raw_item.get("visibility")
+        if raw_visibility is not None and not isinstance(raw_visibility, str):
+            report.skipped += 1
+            continue
+        visibility = normalize_visibility(raw_visibility)
+
+        raw_slug = raw_item.get("slug")
+        if raw_slug is not None and not isinstance(raw_slug, str):
+            report.skipped += 1
+            continue
+        desired_slug = normalize_slug(raw_slug or "")
+        slug: str | None = None
+        slug_conflict = False
+        if desired_slug and validate_slug(desired_slug) and desired_slug not in settings.reserved_slugs:
+            existing = session.scalar(select(Paste).where(Paste.slug == desired_slug))
+            if existing is None:
+                slug = desired_slug
+            elif is_paste_expired(existing):
+                _delete_paste_with_links(session, existing, commit=False)
+                slug = desired_slug
+            elif is_owner(existing, current_user) or is_collaborator(existing, current_user):
+                report.duplicates += 1
+                continue
+            else:
+                slug_conflict = True
+        elif desired_slug:
+            slug_conflict = True
+
         if slug is None:
-            continue
-
-        syntax = str(raw_item.get("syntax") or "auto").strip().lower()
-        if syntax not in VALID_SYNTAX_VALUES:
-            syntax = "auto"
-        requested_view_mode = str(raw_item.get("view_mode") or "code").strip().lower()
-        if requested_view_mode not in VALID_MODE_VALUES:
-            requested_view_mode = "link" if raw_item.get("is_url") is True else "code"
+            slug = _claim_slug(session, settings, "")
+            if slug is None:
+                report.skipped += 1
+                continue
+            if slug_conflict:
+                report.conflicts += 1
 
         created_at = _parse_archive_datetime(raw_item.get("created_at")) or datetime.now(timezone.utc)
         updated_at = _parse_archive_datetime(raw_item.get("updated_at")) or created_at
-        is_encrypted = bool(raw_item.get("is_encrypted"))
-        is_url = False
-        if is_encrypted:
-            view_mode = "code"
-            syntax = "text"
-        elif requested_view_mode == "link" or raw_item.get("is_url") is True:
-            normalized_url = normalize_external_url(content)
-            if normalized_url is None:
-                continue
-            content = normalized_url
-            view_mode = "link"
-            is_url = True
-        else:
-            view_mode = requested_view_mode
         paste = Paste(
             slug=slug,
-            title=(str(raw_item.get("title") or "").strip()[:120] or None),
-            tags_json=_serialize_tags(_normalize_import_tags_from_payload(raw_item.get("tags"))),
+            title=title,
+            tags_json=_serialize_tags(tags),
             content=content,
             syntax=syntax,
             view_mode=view_mode,
             is_url=is_url,
             is_encrypted=is_encrypted,
-            visibility=normalize_visibility(raw_item.get("visibility")),
+            visibility=visibility,
             edit_key=generate_edit_key(),
+            view_count=0,
+            expire_at=expire_at,
+            expire_after_views=expire_after_views,
             owner_id=None if shared else current_user.id,
             creator_id=current_user.id,
             last_editor_id=current_user.id,
@@ -1452,23 +1747,64 @@ def _import_paste_items(
 
         if shared:
             session.add(PasteCollaborator(paste_id=paste.id, user_id=current_user.id))
+        if view_mode == "markdown" and not is_encrypted:
+            _sync_wiki_links(session, paste, content)
+        if stickers:
+            _sync_stickers(session, paste, json.dumps(stickers, ensure_ascii=False))
+        _restore_paste_revisions(
+            session,
+            paste,
+            raw_item.get("revisions"),
+            current_user,
+            settings,
+            report,
+            revision_budget,
+        )
+        session.flush()
+        report.imported += 1
 
-        _restore_paste_revisions(session, paste, raw_item.get("revisions"), current_user)
-        imported += 1
-
-    return imported
-
-def _import_bookmark_items(session: Session, current_user: User, items_payload: object) -> int:
+def _import_bookmark_items(
+    session: Session,
+    current_user: User,
+    items_payload: object,
+    report: ProfileImportReport,
+) -> None:
     if not isinstance(items_payload, list):
-        return 0
+        return
 
-    imported = 0
     for raw_item in items_payload:
         if not isinstance(raw_item, dict):
+            report.skipped += 1
+            continue
+        raw_url = raw_item.get("url")
+        if not isinstance(raw_url, str):
+            report.skipped += 1
+            continue
+        normalized_url = normalize_external_url(raw_url)
+        if normalized_url is None or len(normalized_url) > BOOKMARK_URL_LIMIT:
+            report.skipped += 1
+            continue
+        title_ok, title = _parse_optional_text(raw_item.get("title"), max_length=120)
+        if not title_ok:
+            report.skipped += 1
+            continue
+        description_ok, description = _parse_optional_text(raw_item.get("description"), max_length=4000)
+        if not description_ok:
+            report.skipped += 1
+            continue
+        tags_ok, tags = _parse_import_tags(raw_item.get("tags"))
+        if not tags_ok:
+            report.skipped += 1
             continue
 
-        normalized_url = _normalize_url_scheme(str(raw_item.get("url") or ""))
-        if normalized_url is None:
+        existing = session.scalar(
+            select(Bookmark).where(
+                Bookmark.user_id == current_user.id,
+                Bookmark.url == normalized_url,
+            )
+        )
+        if existing is not None:
+            report.duplicates += 1
             continue
 
         created_at = _parse_archive_datetime(raw_item.get("created_at")) or datetime.now(timezone.utc)
@@ -1476,29 +1812,56 @@ def _import_bookmark_items(session: Session, current_user: User, items_payload: 
         session.add(
             Bookmark(
                 user_id=current_user.id,
-                title=(str(raw_item.get("title") or "").strip()[:120] or None),
+                title=title,
                 url=normalized_url,
-                description=(str(raw_item.get("description") or "").strip()[:4000] or None),
-                tags_json=_serialize_tags(_normalize_import_tags_from_payload(raw_item.get("tags"))),
+                description=description,
+                tags_json=_serialize_tags(tags),
                 created_at=created_at,
                 updated_at=updated_at,
             )
         )
-        imported += 1
+        session.flush()
+        report.imported += 1
 
-    return imported
-
-def _import_note_items(session: Session, current_user: User, items_payload: object) -> int:
+def _import_note_items(
+    session: Session,
+    settings: Settings,
+    current_user: User,
+    items_payload: object,
+    report: ProfileImportReport,
+) -> None:
     if not isinstance(items_payload, list):
-        return 0
+        return
 
-    imported = 0
     for raw_item in items_payload:
         if not isinstance(raw_item, dict):
+            report.skipped += 1
+            continue
+        content_ok, content = _parse_required_text(raw_item.get("content"))
+        if not content_ok or not content.strip():
+            report.skipped += 1
+            continue
+        if len(content) > settings.max_content_size:
+            report.skipped += 1
+            continue
+        title_ok, title = _parse_optional_text(raw_item.get("title"), max_length=120)
+        if not title_ok:
+            report.skipped += 1
+            continue
+        tags_ok, tags = _parse_import_tags(raw_item.get("tags"))
+        if not tags_ok:
+            report.skipped += 1
             continue
 
-        content = str(raw_item.get("content") or "")
-        if not content.strip():
+        existing = session.scalar(
+            select(Note).where(
+                Note.user_id == current_user.id,
+                Note.title == title,
+                Note.content == content,
+            )
+        )
+        if existing is not None:
+            report.duplicates += 1
             continue
 
         created_at = _parse_archive_datetime(raw_item.get("created_at")) or datetime.now(timezone.utc)
@@ -1506,16 +1869,45 @@ def _import_note_items(session: Session, current_user: User, items_payload: obje
         session.add(
             Note(
                 user_id=current_user.id,
-                title=(str(raw_item.get("title") or "").strip()[:120] or None),
+                title=title,
                 content=content,
-                tags_json=_serialize_tags(_normalize_import_tags_from_payload(raw_item.get("tags"))),
+                tags_json=_serialize_tags(tags),
                 created_at=created_at,
                 updated_at=updated_at,
             )
         )
-        imported += 1
+        session.flush()
+        report.imported += 1
 
-    return imported
+def _validate_archive_envelope(payload: object, language: str) -> tuple[int, dict]:
+    if not isinstance(payload, dict):
+        raise ValueError(translate(language, "settings.error_file_shape"))
+    app_name = payload.get("app")
+    if app_name is not None and app_name != "rivulet-bin":
+        raise ValueError(translate(language, "settings.error_file_shape"))
+    version = payload.get("version", 1)
+    if isinstance(version, str) and version.strip().isdigit():
+        version = int(version.strip())
+    if not _is_int_value(version) or version not in PROFILE_SUPPORTED_ARCHIVE_VERSIONS:
+        raise ValueError(translate(language, "settings.error_file_version"))
+    sections_payload = payload.get("sections")
+    if not isinstance(sections_payload, dict):
+        raise ValueError(translate(language, "settings.error_file_shape"))
+    for section_name in PROFILE_EXPORT_SECTIONS:
+        if section_name == "all" or section_name not in sections_payload:
+            continue
+        section_value = sections_payload[section_name]
+        if not isinstance(section_value, list):
+            raise ValueError(translate(language, "settings.error_file_shape"))
+        if len(section_value) > PROFILE_IMPORT_MAX_ITEMS_PER_SECTION:
+            raise ValueError(translate(language, "settings.error_import_too_many"))
+    archive_section = payload.get("section")
+    if archive_section is not None and archive_section not in PROFILE_EXPORT_SECTIONS:
+        raise ValueError(translate(language, "settings.error_file_shape"))
+    user_payload = payload.get("user")
+    if user_payload is not None and not isinstance(user_payload, dict):
+        raise ValueError(translate(language, "settings.error_file_shape"))
+    return version, sections_payload
 
 def _import_profile_payload(
     session: Session,
@@ -1523,47 +1915,72 @@ def _import_profile_payload(
     current_user: User,
     payload: object,
     selected_section: str,
-) -> int:
-    if not isinstance(payload, dict):
-        raise ValueError(translate(normalize_language(current_user.preferred_language), "settings.error_file_shape"))
+) -> ProfileImportReport:
+    language = normalize_language(current_user.preferred_language)
+    report = ProfileImportReport()
+    try:
+        _version, sections_payload = _validate_archive_envelope(payload, language)
+        available_sections = (
+            [section for section in ("saved", "shared", "bookmarks", "notes", "links") if section in sections_payload]
+            if selected_section == "all"
+            else [selected_section]
+        )
+        revision_budget = {"remaining": PROFILE_IMPORT_MAX_TOTAL_REVISIONS}
+        for section_name in available_sections:
+            raw_section = sections_payload.get(section_name)
+            if section_name in {"saved", "links"}:
+                _import_paste_items(
+                    session,
+                    settings,
+                    current_user,
+                    raw_section,
+                    shared=False,
+                    report=report,
+                    revision_budget=revision_budget,
+                )
+            elif section_name == "shared":
+                _import_paste_items(
+                    session,
+                    settings,
+                    current_user,
+                    raw_section,
+                    shared=True,
+                    report=report,
+                    revision_budget=revision_budget,
+                )
+            elif section_name == "bookmarks":
+                _import_bookmark_items(session, current_user, raw_section, report)
+            elif section_name == "notes":
+                _import_note_items(session, settings, current_user, raw_section, report)
 
-    sections_payload = payload.get("sections")
-    if not isinstance(sections_payload, dict):
-        raise ValueError(translate(normalize_language(current_user.preferred_language), "settings.error_file_shape"))
+        if selected_section == "all":
+            user_payload = payload.get("user") if isinstance(payload, dict) else None
+            if isinstance(user_payload, dict):
+                preferred_language = user_payload.get("preferred_language")
+                if isinstance(preferred_language, str) and preferred_language.strip().lower() in SUPPORTED_LANGUAGES:
+                    current_user.preferred_language = preferred_language.strip().lower()
+                theme_preference = user_payload.get("theme_preference")
+                if isinstance(theme_preference, str) and theme_preference.strip().lower() in SUPPORTED_THEME_PREFERENCES:
+                    current_user.theme_preference = theme_preference.strip().lower()
+                pygments_theme = user_payload.get("pygments_theme")
+                if isinstance(pygments_theme, str) and pygments_theme.strip() in PYGMENTS_THEMES:
+                    current_user.pygments_theme = pygments_theme.strip()
+                session.add(current_user)
 
-    available_sections = (
-        [section for section in ("saved", "shared", "bookmarks", "notes", "links") if section in sections_payload]
-        if selected_section == "all"
-        else [selected_section]
-    )
+        if report.imported <= 0:
+            session.rollback()
+            return report
 
-    imported = 0
-    for section_name in available_sections:
-        raw_section = sections_payload.get(section_name)
-        if section_name == "saved":
-            imported += _import_paste_items(session, settings, current_user, raw_section, shared=False)
-        elif section_name == "shared":
-            imported += _import_paste_items(session, settings, current_user, raw_section, shared=True)
-        elif section_name == "bookmarks":
-            imported += _import_bookmark_items(session, current_user, raw_section)
-        elif section_name == "notes":
-            imported += _import_note_items(session, current_user, raw_section)
-        elif section_name == "links":
-            imported += _import_paste_items(session, settings, current_user, raw_section, shared=False)
-
-    if selected_section == "all":
-        user_payload = payload.get("user")
-        if isinstance(user_payload, dict):
-            preferred_language = str(user_payload.get("preferred_language") or "").strip().lower()
-            theme_preference = str(user_payload.get("theme_preference") or "").strip().lower()
-            if preferred_language in SUPPORTED_LANGUAGES:
-                current_user.preferred_language = preferred_language
-            if theme_preference in SUPPORTED_THEME_PREFERENCES:
-                current_user.theme_preference = theme_preference
-            session.add(current_user)
-
-    session.commit()
-    return imported
+        session.flush()
+        session.commit()
+    except ValueError:
+        session.rollback()
+        raise
+    except Exception as exc:
+        session.rollback()
+        logger.exception("Profile import failed")
+        raise ValueError(translate(language, "settings.error_import_failed")) from exc
+    return report
 
 def _build_account_redirect_url(
     request: Request,
@@ -1578,6 +1995,10 @@ def _build_account_redirect_url(
     note_edit: int | None = None,
     deleted: str | None = None,
     updated_tags: str | None = None,
+    imported: int | None = None,
+    skipped: int | None = None,
+    duplicates: int | None = None,
+    conflicts: int | None = None,
 ) -> str:
     params: list[tuple[str, str]] = [("tab", _normalize_account_tab(tab))]
     if tag:
@@ -1593,6 +2014,14 @@ def _build_account_redirect_url(
         params.append(("month", normalized_month.strftime("%Y-%m")))
     if notice in ACCOUNT_NOTICE_KEYS:
         params.append(("notice", notice))
+    for name, value in (
+        ("imported", imported),
+        ("skipped", skipped),
+        ("duplicates", duplicates),
+        ("conflicts", conflicts),
+    ):
+        if value is not None and value >= 0:
+            params.append((name, str(value)))
     if bookmark_edit is not None:
         params.append(("bookmark_edit", str(bookmark_edit)))
     if note_edit is not None:
@@ -2261,13 +2690,30 @@ def _account_message(
     updated_tags: str | None = None,
     notice: str | None = None,
     imported_count: int | None = None,
+    *,
+    import_skipped: int | None = None,
+    import_duplicates: int | None = None,
+    import_conflicts: int | None = None,
 ) -> str | None:
     updated_slug = normalize_slug(updated_tags or "")
     if updated_slug:
         return translate(language, "notice.tags_updated", slug=updated_slug)
 
     if notice == "import_completed":
-        return translate(language, "notice.import_completed", count=imported_count or 0)
+        message = translate(language, "notice.import_completed", count=max(imported_count or 0, 0))
+        skipped_count = max(import_skipped or 0, 0)
+        duplicate_count = max(import_duplicates or 0, 0)
+        conflict_count = max(import_conflicts or 0, 0)
+        if skipped_count or duplicate_count or conflict_count:
+            details = translate(
+                language,
+                "notice.import_completed_details",
+                skipped=skipped_count,
+                duplicates=duplicate_count,
+                conflicts=conflict_count,
+            )
+            return f"{message} {details}"
+        return message
 
     notice_key = ACCOUNT_NOTICE_KEYS.get(notice or "")
     if notice_key:
