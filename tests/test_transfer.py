@@ -691,6 +691,10 @@ def test_import_preserves_future_expiry_and_normalizes_offsets(clients):
                     "expire_at": "2099-01-01T16:00:00+03:00",
                     "expire_after_views": 5,
                     "created_at": "2098-12-31T22:00:00-05:00",
+                    "revisions": [
+                        {"revision_number": 1, "event": "created", "content": "future expiry body"},
+                        {"revision_number": 2, "event": "toggled", "content": "future expiry body toggled"},
+                    ],
                 }
             ]
         },
@@ -709,6 +713,28 @@ def test_import_preserves_future_expiry_and_normalizes_offsets(clients):
     if stored_created.tzinfo is None:
         stored_created = stored_created.replace(tzinfo=timezone.utc)
     assert stored_created == datetime(2099, 1, 1, 3, 0, tzinfo=timezone.utc)
+    assert [rev.event for rev in _revisions_for("future-expiry")] == ["created", "toggled"]
+
+
+def test_import_skips_overflowing_timestamps_without_aborting(clients):
+    alice = clients("alice")
+    archive = {
+        "version": 2,
+        "sections": {
+            "saved": [
+                {"slug": "overflow-expire", "content": "body", "expire_at": "9999-12-31T23:00:00-05:00"},
+                {"slug": "overflow-created", "content": "body 2", "created_at": "0001-01-01T00:00:00+01:00"},
+                {"slug": "good-after-overflow", "content": "good"},
+            ]
+        },
+    }
+    response = _post_import(alice, archive)
+    params = _location_params(response)
+    assert params["imported"] == "2"
+    assert params["skipped"] == "1"
+    assert get_paste_row("overflow-expire") is None
+    assert get_paste_row("overflow-created") is not None
+    assert get_paste_row("good-after-overflow") is not None
 
 
 def test_import_enforces_revision_caps(clients, monkeypatch):

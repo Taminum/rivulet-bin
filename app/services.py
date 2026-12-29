@@ -1260,9 +1260,12 @@ def _parse_archive_datetime(value: object) -> datetime | None:
         parsed = datetime.fromisoformat(value.strip())
     except ValueError:
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
+    try:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return parsed.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
 
 def _is_int_value(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
@@ -1553,7 +1556,7 @@ def _restore_paste_revisions(
             report.skipped += 1
             continue
         raw_event = raw_revision.get("event")
-        if isinstance(raw_event, str) and raw_event.strip().lower() in {"created", "saved"}:
+        if isinstance(raw_event, str) and raw_event.strip().lower() in {"created", "saved", "toggled"}:
             event = raw_event.strip().lower()
         else:
             event = "saved"
@@ -1717,8 +1720,11 @@ def _import_paste_items(
             if existing is None:
                 slug = desired_slug
             elif is_paste_expired(existing):
-                _delete_paste_with_links(session, existing, commit=False)
-                slug = desired_slug
+                if _should_delete_expired_paste(existing):
+                    _delete_paste_with_links(session, existing, commit=False)
+                    slug = desired_slug
+                else:
+                    slug_conflict = True
             elif is_owner(existing, current_user) or is_collaborator(existing, current_user):
                 report.duplicates += 1
                 continue
