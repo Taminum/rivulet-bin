@@ -371,6 +371,7 @@ def import_account_archive(
             active_tab="settings",
             import_form={"section": "all"},
             import_error=translate(current_language, "settings.error_file_shape"),
+            status_code=status.HTTP_400_BAD_REQUEST,
         )
 
     if archive is None:
@@ -382,6 +383,7 @@ def import_account_archive(
             active_tab="settings",
             import_form={"section": normalized_section},
             import_error=translate(current_language, "settings.error_file_missing"),
+            status_code=status.HTTP_400_BAD_REQUEST,
         )
 
     payload_bytes = _read_upload_bytes_limited(archive, PROFILE_IMPORT_LIMIT)
@@ -394,6 +396,7 @@ def import_account_archive(
             active_tab="settings",
             import_form={"section": normalized_section},
             import_error=translate(current_language, "settings.error_file_large"),
+            status_code=status.HTTP_400_BAD_REQUEST,
         )
     if not payload_bytes:
         return _render_account_page(
@@ -404,6 +407,7 @@ def import_account_archive(
             active_tab="settings",
             import_form={"section": normalized_section},
             import_error=translate(current_language, "settings.error_file_missing"),
+            status_code=status.HTTP_400_BAD_REQUEST,
         )
 
     try:
@@ -417,6 +421,7 @@ def import_account_archive(
             active_tab="settings",
             import_form={"section": normalized_section},
             import_error=translate(current_language, "settings.error_file_decode"),
+            status_code=status.HTTP_400_BAD_REQUEST,
         )
 
     try:
@@ -430,6 +435,7 @@ def import_account_archive(
             active_tab="settings",
             import_form={"section": normalized_section},
             import_error=str(exc),
+            status_code=status.HTTP_400_BAD_REQUEST,
         )
 
     if report.imported <= 0 and report.duplicates <= 0 and report.skipped <= 0:
@@ -441,6 +447,7 @@ def import_account_archive(
             active_tab="settings",
             import_form={"section": normalized_section},
             import_error=translate(current_language, "settings.error_import_empty"),
+            status_code=status.HTTP_400_BAD_REQUEST,
         )
 
     redirect_url = _build_account_redirect_url(

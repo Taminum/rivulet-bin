@@ -68,6 +68,17 @@ pytest
 
 CI runs the same suite on pushes and pull requests to `main` (`.github/workflows/tests.yml`).
 
+## Profile backup and encrypted pastes
+
+Account → Settings offers versioned JSON export and import for the profile.
+
+- **Export v2** includes saved, shared and short-link pastes (content, title, tags, syntax, view mode, visibility, `is_url`, `is_encrypted`, stickers, wiki links, `expire_at`, `expire_after_views`, revisions), bookmarks, notes and interface settings (language, theme, code theme). Expired pastes are excluded; shared pastes are only included while you still have access to them.
+- **What is not exported:** edit keys and decryption keys are never stored in the archive (edit keys are secrets; the AES-GCM key lives only in the URL `#key=` fragment and is unknown to the server), and view counts, last-viewed timestamps, ownership and collaborator memberships are not transferred. Restored items receive new edit keys; shared items become owner-less copies; encrypted pastes are restored as ciphertext and still require the original `#key=` fragment. The archive is therefore not a full recovery of secrets, and lost encryption keys cannot be recovered from it. The archive `manifest` lists these exclusions explicitly.
+- **Import** accepts version 1 and version 2 archives (an archive without a version is treated as v1). The upload is read in bounded chunks with a 25 MB limit; at most 1000 items per section, 200 revisions per paste and 5000 revisions in total are accepted; content, note and revision lengths are checked against `MAX_CONTENT_SIZE`. Field types, modes, visibility, expiry, slugs and URLs are validated; invalid, expired or over-limit entries are skipped and counted. The import runs in a single transaction (in the worker threadpool) and either commits everything or changes nothing; corrupt archives return a controlled error page with HTTP 400.
+- **Duplicates and conflicts:** re-importing skips items that already exist for you (same paste slug, bookmark URL, or note title and content). A slug owned by another user is imported under a fresh slug; an expired paste holding a slug is reclaimed. The account notice reports imported, skipped, duplicate and conflict counts.
+- **Expiry and views:** `expire_at` and `expire_after_views` are restored, `view_count` starts at 0, and entries whose expiry is invalid or already in the past are skipped.
+- **Encrypted pastes (zero-knowledge):** encryption/decryption happens in the browser with AES-GCM and a key carried only in the URL `#key=` fragment; the server receives ciphertext and never the key or plaintext in views, previews, exports, revisions or logs. On the edit page Save stays disabled until decryption succeeds; a missing or wrong key shows an error and never re-encrypts or overwrites the stored ciphertext. Keys kept in `sessionStorage` are scoped to one paste slug, verified against the ciphertext on the success page, and cleared when you leave the success page; the legacy global key is removed. Collaborative editing of an encrypted paste requires the full link containing `#key=`: each save replaces the stored ciphertext with the editor's re-encrypted version, there is no server-side merge, and concurrent edits overwrite each other. If the key is lost, the content cannot be recovered.
+
 ## Manual QA
 
 Automated tests cover the main regression scenarios; a few behaviors still worth checking by hand after touching expiry logic:

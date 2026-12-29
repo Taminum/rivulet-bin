@@ -1984,5 +1984,8 @@ if (successEncrypted) {
         link.href += fragment;
       }
     }
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("pagehide", () => clearEncryptionSession());
+    }
   })();
 }

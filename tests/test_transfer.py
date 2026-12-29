@@ -435,11 +435,11 @@ def test_import_rejects_corrupt_oversized_and_too_large_archives(client, clients
     alice = clients("alice")
 
     bad_json = _post_import(alice, raw=b"not json")
-    assert bad_json.status_code == 200
+    assert bad_json.status_code == 400
     assert "valid UTF-8 JSON" in bad_json.text
 
     bad_utf8 = _post_import(alice, raw=b"\xff\xfe\x00")
-    assert bad_utf8.status_code == 200
+    assert bad_utf8.status_code == 400
     assert "valid UTF-8 JSON" in bad_utf8.text
 
     for archive in (
@@ -451,12 +451,12 @@ def test_import_rejects_corrupt_oversized_and_too_large_archives(client, clients
         {"version": 1, "section": "unknown", "sections": {}},
     ):
         response = _post_import(alice, archive)
-        assert response.status_code == 200, archive
+        assert response.status_code == 400, archive
         assert "unsupported format" in response.text
 
     for version in (99, "abc", True, 2.5):
         response = _post_import(alice, {"version": version, "sections": {}})
-        assert response.status_code == 200, version
+        assert response.status_code == 400, version
         assert "version is not supported" in response.text
 
     monkeypatch.setattr(account_routes, "PROFILE_IMPORT_LIMIT", 120)
@@ -464,7 +464,7 @@ def test_import_rejects_corrupt_oversized_and_too_large_archives(client, clients
         alice,
         {"version": 2, "sections": {"saved": [{"slug": "big", "content": "x" * 400}]}},
     )
-    assert oversized.status_code == 200
+    assert oversized.status_code == 400
     assert "too large" in oversized.text
 
     monkeypatch.setattr(account_routes, "PROFILE_IMPORT_LIMIT", 25_000_000)
@@ -482,7 +482,7 @@ def test_import_rejects_corrupt_oversized_and_too_large_archives(client, clients
             },
         },
     )
-    assert too_many.status_code == 200
+    assert too_many.status_code == 400
     assert "too many items" in too_many.text
 
     assert _rows(Paste) == []
@@ -506,7 +506,7 @@ def test_import_rolls_back_on_unexpected_failure(client, clients, monkeypatch):
         },
     }
     response = _post_import(alice, archive)
-    assert response.status_code == 200
+    assert response.status_code == 400
     assert "Import failed. Nothing was changed." in response.text
     assert _rows(Paste) == []
     assert _rows(Note) == []

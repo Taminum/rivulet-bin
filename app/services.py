@@ -1483,7 +1483,15 @@ def _build_profile_export_payload(session: Session, current_user: User, section:
                 "shared": (
                     "Shared pastes are restored as shared copies without transferring ownership."
                 ),
-                "view_state": "View counts and last-viewed timestamps are server state and are not exported.",
+                "view_state": (
+                    "View counts and last-viewed timestamps are not exported; imported pastes start at "
+                    "view_count 0. expire_at and expire_after_views are restored, and entries with "
+                    "invalid or already elapsed expiry are skipped."
+                ),
+                "duplicates": (
+                    "Re-importing skips items that already exist for you (same paste slug, bookmark URL, "
+                    "or note title and content). Slugs owned by another user are imported under a new slug."
+                ),
             },
         },
     }
