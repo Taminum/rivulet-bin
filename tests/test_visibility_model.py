@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from sqlalchemy import create_engine, inspect, text
 
-from app import database
 from app.access import (
     DEFAULT_VISIBILITY,
     VISIBILITY_PRIVATE,
@@ -13,6 +12,7 @@ from app.access import (
 from app.i18n import translate
 from tests.access_utils import csrf_for, get_paste_row, new_client, register_user
 from tests.helpers import extract_csrf_token, publish_paste, slug_from_success_redirect
+from tests.migration_helpers import upgrade_database
 
 
 def test_publish_defaults_to_unlisted_when_field_omitted():
@@ -152,9 +152,10 @@ def test_edit_form_shows_current_visibility():
     assert 'value="private"' in page.text
 
 
-def test_legacy_schema_migration_sets_unlisted(tmp_path, monkeypatch):
+def test_legacy_schema_migration_sets_unlisted(tmp_path):
     db_path = tmp_path / "legacy.db"
-    legacy_engine = create_engine(f"sqlite:///{db_path.as_posix()}")
+    url = f"sqlite:///{db_path.as_posix()}"
+    legacy_engine = create_engine(url)
     with legacy_engine.begin() as connection:
         connection.execute(
             text(
@@ -186,9 +187,10 @@ def test_legacy_schema_migration_sets_unlisted(tmp_path, monkeypatch):
                 "0, 'legacy-key', 0)"
             )
         )
+    legacy_engine.dispose()
 
-    monkeypatch.setattr(database, "engine", legacy_engine)
-    database.init_database()
+    upgrade_database(url, "head")
+    legacy_engine = create_engine(url)
 
     columns = {column["name"] for column in inspect(legacy_engine).get_columns("pastes")}
     assert "visibility" in columns
@@ -199,15 +201,17 @@ def test_legacy_schema_migration_sets_unlisted(tmp_path, monkeypatch):
     assert row.visibility == "unlisted"
     assert row.is_encrypted in (0, False)
     assert row.tags_json == "[]"
+    legacy_engine.dispose()
 
-    with legacy_engine.begin() as connection:
-        connection.execute(text("UPDATE pastes SET visibility = NULL WHERE slug = 'legacy-slug'"))
-    database.init_database()
+    upgrade_database(url, "head")
+    legacy_engine = create_engine(url)
     with legacy_engine.connect() as connection:
         row = connection.execute(
             text("SELECT visibility FROM pastes WHERE slug = 'legacy-slug'")
         ).one()
+        count = connection.execute(text("SELECT COUNT(*) FROM pastes")).scalar_one()
     assert row.visibility == "unlisted"
+    assert count == 1
     legacy_engine.dispose()
 
 

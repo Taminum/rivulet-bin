@@ -52,12 +52,86 @@ Requires Python 3.11.
 python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+alembic upgrade head
 uvicorn app.main:app --reload --port 15212
 ```
+
+The schema is managed by Alembic; run `alembic upgrade head` before the first start and after pulling a new version. In Docker this happens automatically in the entrypoint before Uvicorn starts (see [Database migrations and upgrades](#database-migrations-and-upgrades)).
 
 No `.env` file is required for local development: if `SECRET_SALT` is unset, the app generates an ephemeral random salt and logs a warning, so sessions reset on every restart. Set `SECRET_SALT` explicitly if you want sessions to survive restarts.
 
 Then open [http://localhost:15212](http://localhost:15212).
+
+## Database migrations and upgrades
+
+Rivulet Bin uses [Alembic](https://alembic.sqlalchemy.org/) for versioned schema migrations. The application no longer runs handwritten `ALTER TABLE`/`UPDATE` statements or `create_all` on every start.
+
+- `0001_baseline` is the baseline matching the current application models (all tables, columns, indexes and unique constraints). On an empty database it creates the full schema; on a pre-Alembic database it creates only missing tables.
+- `0002_revitalization_schema` upgrades legacy installations in place: it adds `pastes.visibility` (existing rows become `unlisted`), `users.session_version`/`users.session_epoch`, normalizes boolean defaults to `FALSE`/`0` portably, converts legacy naive `expire_at` timestamps to UTC `TIMESTAMPTZ` on PostgreSQL, backfills missing `creator_id`/`last_editor_id` from `owner_id`, and preserves IDs, slugs, edit keys, revisions, links, stickers, notes and bookmarks. The legacy upgrade path was previously blocked on PostgreSQL by `BOOLEAN DEFAULT 0`.
+- All timestamps are stored in UTC. PostgreSQL uses `TIMESTAMP WITH TIME ZONE` and the application sets the session timezone to UTC; SQLite stores naive UTC timestamps (SQLAlchemy convention), which the access/expiry logic treats as UTC. This keeps `expire_at` comparisons portable between SQLite and PostgreSQL.
+
+### Fresh install and upgrades
+
+```bash
+# Empty database (SQLite or PostgreSQL; DATABASE_URL selects the target)
+alembic upgrade head
+```
+
+Docker and Docker Compose run `python -m alembic upgrade head` automatically in `docker-entrypoint.sh` before starting Uvicorn. For local or non-Docker deployments run the command manually before starting the app. If the schema is missing, startup fails with a clear message telling you to run `alembic upgrade head`.
+
+### Existing (pre-Alembic) installations
+
+Back up the database first (see below), then run:
+
+```bash
+alembic upgrade head
+```
+
+The baseline detects existing tables and `0002_revitalization_schema` upgrades the legacy schema in place without losing data. If you prefer to mark the baseline explicitly before upgrading, the equivalent documented path is:
+
+```bash
+alembic stamp 0001_baseline
+alembic upgrade head
+```
+
+An installation whose schema was already created from the current models can be marked as current with `alembic stamp head`; running `alembic upgrade head` directly is also safe and reconciles defaults/types. Re-running `alembic upgrade head` after a successful upgrade is a no-op (idempotent).
+
+### Backup and restore
+
+Take a backup before every upgrade and verify that you can restore it.
+
+PostgreSQL:
+
+```bash
+# backup (custom format)
+pg_dump --format=custom --no-owner --no-privileges --file=rivulet-backup.dump "$DATABASE_URL"
+
+# restore into an empty database
+createdb -U postgres rivulet_restore
+pg_restore --no-owner --no-privileges --dbname=postgresql://postgres:postgres@localhost:5432/rivulet_restore rivulet-backup.dump
+```
+
+To overwrite an existing database instead, use `pg_restore --clean --if-exists --no-owner --no-privileges --dbname=... rivulet-backup.dump`.
+
+SQLite:
+
+```bash
+# stop the app first, then copy the database file (and -wal/-shm files if present)
+cp pastebin.db pastebin-backup.db
+# or, with sqlite3 installed:
+sqlite3 pastebin.db ".backup 'pastebin-backup.db'"
+```
+
+Restore by putting the backup file back in place (or restoring the PostgreSQL dump) and starting the matching application version.
+
+### Rollback
+
+The recommended rollback is to restore the pre-migration backup and deploy the previous image/version. Alembic downgrades are also available for test/staging use but are destructive:
+
+- `alembic downgrade 0001_baseline` removes `visibility`, `session_version` and `session_epoch` and reverts the added boolean defaults — the visibility and session data in those columns is lost.
+- `alembic downgrade base` drops all application tables.
+
+Never rely on a downgrade as a substitute for a backup. Do not run migrations against production data without a verified backup and owner approval.
 
 ## Tests
 
@@ -66,7 +140,13 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-CI runs the same suite on pushes and pull requests to `main` (`.github/workflows/tests.yml`).
+By default the test suite runs against a temporary SQLite database. To run the same suite (including migration tests) against PostgreSQL, point `TEST_DATABASE_URL` at a disposable test database; the role needs `CREATEDB` so migration/rehearsal tests can create and drop temporary databases:
+
+```bash
+TEST_DATABASE_URL=postgresql+psycopg://rivulet:rivulet_test_password@localhost:5432/rivulet_test pytest -q
+```
+
+The test suite never reads the ambient `DATABASE_URL` for the main test database; only `TEST_DATABASE_URL` selects PostgreSQL. CI (`.github/workflows/tests.yml`) runs two jobs on pushes and pull requests: `pytest` on SQLite and `postgres` against a `postgres:16` service container. The PostgreSQL job also runs the legacy f2acec5 rehearsal with synthetic data, `pg_dump` backups before/after `alembic upgrade head`, and `pg_restore` verification.
 
 ## Profile backup and encrypted pastes
 
