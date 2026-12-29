@@ -6,6 +6,7 @@
     <p class="mini-note">
         {% if paste.is_url %}{{ t("success.short_link_ready") }}{% else %}{{ t("success.paste_saved") }}{% endif %}
         {% if is_owned_by_current_user %} {{ t("success.attached_profile") }}{% endif %}
+        <span data-visibility="{{ visibility_value }}">{{ t("visibility." ~ visibility_value) }}</span>
         {% if expiry_text %} {{ expiry_text }}{% endif %}
     </p>
     {% if paste.is_encrypted %}
@@ -53,7 +54,7 @@
     </div>
 
     <div class="form-actions">
-        <a class="button primary" href="/{{ paste.slug }}" data-encrypted-link>{{ t("common.open") }}</a>
+        <a class="button primary" href="{{ view_url }}" data-encrypted-link>{{ t("common.open") }}</a>
         {% if show_edit %}
         <a class="button secondary" href="{{ edit_url }}" data-encrypted-link>{{ t("common.edit") }}</a>
         <a class="button secondary" href="{{ changes_url }}">{{ t("common.changes") }}</a>

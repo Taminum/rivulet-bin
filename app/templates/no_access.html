@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="page-titlebar">
+    <div>
+        <p class="eyebrow">{{ t("access.private_eyebrow") }}</p>
+        <h1>{{ t("access.private_title") }}</h1>
+        <p class="meta-line">
+            <span>{{ t("access.private_message") }}</span>
+        </p>
+    </div>
+    <div class="view-actions">
+        <a class="button primary" href="/">{{ t("home.title") }}</a>
+    </div>
+</section>
+{% endblock %}

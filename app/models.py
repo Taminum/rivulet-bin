@@ -67,6 +67,7 @@ class Paste(Base):
     view_mode: Mapped[str] = mapped_column(String(20), default="code")
     is_url: Mapped[bool] = mapped_column(Boolean, default=False)
     is_encrypted: Mapped[bool] = mapped_column(Boolean, default=False)
+    visibility: Mapped[str] = mapped_column(String(16), default="unlisted", server_default="unlisted", index=True)
     edit_key: Mapped[str] = mapped_column(String(64), index=True)
     view_count: Mapped[int] = mapped_column(Integer, default=0)
     last_viewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

@@ -8,8 +8,10 @@
         <p class="meta-line">
             {% if reason == "views" %}
             <span>{{ t("expired.reason_views") }}</span>
+            {% elif expired_at %}
+            <span>{{ t("expired.reason_time", date=expired_at.strftime('%Y-%m-%d %H:%M UTC')) }}</span>
             {% else %}
-            <span>{{ t("expired.reason_time", date=expired_at.strftime('%Y-%m-%d %H:%M UTC') if expired_at else "") }}</span>
+            <span>{{ t("expired.reason_time_generic") }}</span>
             {% endif %}
         </p>
     </div>

@@ -313,6 +313,28 @@ TRANSLATIONS["en"].update(
         "settings.delete_account": "Delete account",
         "settings.error_delete_confirm": "Confirm that you want to delete your account.",
         "notice.password_updated": "Password changed. Other sessions were signed out.",
+        "home.field_visibility": "Visibility",
+        "visibility.unlisted": "Unlisted (link only)",
+        "visibility.public": "Public (searchable)",
+        "visibility.private": "Private (owner only)",
+        "visibility.hint": "Choose who can open this material. Unlisted is the default.",
+        "visibility.unlisted_hint": "Anyone with the direct link can open it. It is not shown in public search.",
+        "visibility.public_hint": "Anyone can open it and it may appear in public search. Encrypted, expired, and view-limited pastes are never listed.",
+        "visibility.private_hint": "Only the owner and collaborators can open it. Other visitors see an access-denied page.",
+        "access.private_eyebrow": "Access restricted",
+        "access.private_title": "Private material",
+        "access.private_message": "This material is private. Only its owner and collaborators can open it.",
+        "account.encrypted_preview": "Encrypted content",
+        "expired.reason_time_generic": "It expired and is no longer available.",
+        "search.title": "Search public pastes",
+        "search.placeholder": "Search public pastes...",
+        "search.button": "Search",
+        "search.result_count": "results",
+        "search.views": "views",
+        "search.no_results": "No public pastes match your query.",
+        "search.public_only": "Only public pastes are searchable. Unlisted, private, encrypted, expired, and view-limited pastes are excluded.",
+        "common.new_paste": "New paste",
+        "edit.shared_notice": "You joined this document as a collaborator.",
     }
 )
 
@@ -618,6 +640,28 @@ TRANSLATIONS["ru"].update(
         "settings.delete_account": "Удалить аккаунт",
         "settings.error_delete_confirm": "Подтвердите, что хотите удалить аккаунт.",
         "notice.password_updated": "Пароль изменён. Остальные сессии завершены.",
+        "home.field_visibility": "Видимость",
+        "visibility.unlisted": "Скрытый (только по ссылке)",
+        "visibility.public": "Публичный (в поиске)",
+        "visibility.private": "Приватный (только владелец)",
+        "visibility.hint": "Выберите, кто может открыть материал. По умолчанию — скрытый.",
+        "visibility.unlisted_hint": "Открыть можно по прямой ссылке. Материал не показывается в публичном поиске.",
+        "visibility.public_hint": "Открыть может любой, материал может попасть в публичный поиск. Шифрованные, истёкшие и ограниченные по просмотрам материалы туда не попадают.",
+        "visibility.private_hint": "Открыть могут только владелец и коллабораторы. Остальные увидят страницу отказа в доступе.",
+        "access.private_eyebrow": "Доступ ограничен",
+        "access.private_title": "Приватный материал",
+        "access.private_message": "Этот материал приватный. Открыть его могут только владелец и коллабораторы.",
+        "account.encrypted_preview": "Зашифрованное содержимое",
+        "expired.reason_time_generic": "Срок действия истёк, материал больше недоступен.",
+        "search.title": "Поиск публичных документов",
+        "search.placeholder": "Поиск по публичным документам...",
+        "search.button": "Найти",
+        "search.result_count": "результатов",
+        "search.views": "просмотров",
+        "search.no_results": "Публичных документов по запросу не найдено.",
+        "search.public_only": "В поиске участвуют только публичные документы. Скрытые, приватные, шифрованные, истёкшие и ограниченные по просмотрам документы исключены.",
+        "common.new_paste": "Новый документ",
+        "edit.shared_notice": "Вы присоединились к документу как коллаборатор.",
     }
 )
 
@@ -737,6 +781,14 @@ def expire_options(language: str) -> list[tuple[str, str]]:
         ("1d", translate(language, "expire.1d")),
         ("1w", translate(language, "expire.1w")),
         ("1m", translate(language, "expire.1m")),
+    ]
+
+
+def visibility_options(language: str) -> list[tuple[str, str]]:
+    return [
+        ("unlisted", translate(language, "visibility.unlisted")),
+        ("public", translate(language, "visibility.public")),
+        ("private", translate(language, "visibility.private")),
     ]
 
 

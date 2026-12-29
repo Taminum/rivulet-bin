@@ -4,7 +4,7 @@
 {% block page_shell_class %}page-shell-editor{% endblock %}
 
 {% block topbar_editor %}
-<div class="topbar-editor">
+<div class="topbar-editor topbar-editor-6">
     <label class="topbar-field topbar-field-title">
         <span>{{ t("home.field_title") }}</span>
         <input form="edit-form" type="text" name="title" maxlength="120" placeholder="{{ t('home.title_placeholder') }}" value="{{ form_values.title }}">
@@ -33,6 +33,14 @@
             {% endfor %}
         </select>
     </label>
+    <label class="topbar-field topbar-field-compact" title="{{ t('visibility.hint') }}">
+        <span>{{ t("home.field_visibility") }}</span>
+        <select form="edit-form" name="visibility" aria-label="{{ t('home.field_visibility') }}">
+            {% for value, label in visibility_options %}
+            <option value="{{ value }}" title="{{ t('visibility.' ~ value ~ '_hint') }}" {% if form_values.visibility == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select>
+    </label>
 </div>
 {% endblock %}
 
@@ -47,7 +55,7 @@
 <button type="button" class="nav-button" data-sticker-open title="{{ t('sticker.panel_title') }}">{{ t("sticker.panel_title") }}</button>
 {% endif %}
 <a href="{{ changes_url }}" class="nav-button" data-editor-link="changes" data-editor-form="edit-form" title="{{ t('common.changes') }} (Ctrl+Shift+L)">{{ t("common.changes") }}</a>
-<a href="/{{ paste.slug }}" class="nav-button" data-editor-link="open" data-editor-form="edit-form" title="{{ t('common.open') }} (Ctrl+Shift+O)">{{ t("common.open") }}</a>
+<a href="{{ view_url }}" class="nav-button" data-editor-link="open" data-editor-form="edit-form" title="{{ t('common.open') }} (Ctrl+Shift+O)">{{ t("common.open") }}</a>
 <button type="button" class="nav-button" data-preview-toggle title="Toggle markdown preview">Preview</button>
 <button type="submit" form="edit-form" class="button primary nav-button" title="{{ t('common.save') }} (Ctrl+S)">{{ t("common.save") }}</button>
 {% endblock %}
@@ -87,6 +95,7 @@
                 <span>Encrypted (zero-knowledge) - saved with the key from your link</span>
             </label>
             {% endif %}
+            <span class="editor-hint">{{ t("visibility.hint") }}</span>
             <span class="editor-hint">Link to another paste: [[slug]] or [[slug|text]]</span>
         </div>
     </form>

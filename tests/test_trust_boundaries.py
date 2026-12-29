@@ -95,6 +95,7 @@ def test_public_base_url_used_for_links_and_secure_cookies(monkeypatch):
                 "syntax": "text",
                 "mode": "code",
                 "expires": "never",
+                "visibility": "public",
                 "csrf_token": token,
             },
             follow_redirects=False,

@@ -13,6 +13,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from app.access import is_paste_expired
 from app.auth import (
     hash_password,
     verify_password,
@@ -62,6 +63,7 @@ from app.services import (
     _clear_auth_cookie,
     _clear_history_cookie,
     _current_user,
+    _delete_paste_with_links,
     _delete_user_account,
     _get_bookmark_or_404,
     _get_note_or_404,
@@ -908,6 +910,9 @@ def update_account_tags(
     paste = _get_paste_or_404(session, slug)
     if not _can_user_edit_paste(paste, current_user):
         raise HTTPException(status_code=403, detail="You can only edit tags on documents you can modify")
+    if is_paste_expired(paste):
+        _delete_paste_with_links(session, paste)
+        raise HTTPException(status_code=404, detail="Paste not found or expired")
 
     normalized_tags = _normalize_tags(tags)
     normalized_filter_tag = _normalize_tag(filter_tag)
@@ -953,8 +958,7 @@ def delete_account_paste(
 
     deleted_slug = paste.slug
     normalized_filter_tag = _normalize_tag(filter_tag)
-    session.delete(paste)
-    session.commit()
+    _delete_paste_with_links(session, paste)
 
     redirect_url = _build_account_redirect_url(
         request,

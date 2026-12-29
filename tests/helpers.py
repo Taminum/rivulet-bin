@@ -25,6 +25,7 @@ def publish_paste(client: TestClient, *, content: str = "hello world", **overrid
         "syntax": "text",
         "mode": "code",
         "expires": "never",
+        "visibility": "unlisted",
         "csrf_token": token,
     }
     data.update(overrides)

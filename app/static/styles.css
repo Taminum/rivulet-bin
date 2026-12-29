@@ -243,6 +243,10 @@ a {
     grid-template-columns: minmax(160px, 1.15fr) minmax(120px, 0.9fr) minmax(140px, 1fr) minmax(100px, 0.7fr) minmax(110px, 0.75fr) minmax(120px, 0.8fr);
 }
 
+.topbar-editor-7 {
+    grid-template-columns: minmax(150px, 1.1fr) minmax(110px, 0.85fr) minmax(130px, 0.95fr) minmax(95px, 0.65fr) minmax(105px, 0.7fr) minmax(125px, 0.8fr) minmax(115px, 0.75fr);
+}
+
 .topbar-field {
     min-width: 0;
     display: grid;
