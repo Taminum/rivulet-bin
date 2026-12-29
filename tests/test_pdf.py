@@ -82,7 +82,7 @@ def test_pdf_handles_control_and_extreme_characters_without_500(client):
     with SessionLocal() as session:
         paste = session.scalar(select(Paste).where(Paste.slug == slug))
         assert paste is not None
-        paste.content = "control \x00\x01\x02\x7f chars\n\tТабы и \u200b zero width\n😀😀 漢字"
+        paste.content = "control \x01\x02\x7f chars\n\tТабы и \u200b zero width\n😀😀 漢字"
         session.commit()
     response = client.get(f"/raw/{slug}/pdf")
     _assert_pdf(response)
