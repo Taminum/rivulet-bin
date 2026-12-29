@@ -56,8 +56,12 @@
 {% endif %}
 <a href="{{ changes_url }}" class="nav-button" data-editor-link="changes" data-editor-form="edit-form" title="{{ t('common.changes') }} (Ctrl+Shift+L)">{{ t("common.changes") }}</a>
 <a href="{{ view_url }}" class="nav-button" data-editor-link="open" data-editor-form="edit-form" title="{{ t('common.open') }} (Ctrl+Shift+O)">{{ t("common.open") }}</a>
+{% if not paste.is_encrypted %}
 <button type="button" class="nav-button" data-preview-toggle title="Toggle markdown preview">Preview</button>
 <button type="submit" form="edit-form" class="button primary nav-button" title="{{ t('common.save') }} (Ctrl+S)">{{ t("common.save") }}</button>
+{% else %}
+<button type="submit" form="edit-form" class="button primary nav-button" title="{{ t('common.save') }} (Ctrl+S)" data-encrypted-save disabled>{{ t("common.save") }}</button>
+{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -71,8 +75,16 @@
     {% if error %}
     <div class="message error">{{ error }}</div>
     {% endif %}
+    {% if paste.is_encrypted %}
+    <p class="message error" data-encrypted-edit-status hidden
+       data-decrypting-text="Decrypting..."
+       data-missing-key-text="Missing #key= fragment - open the edit link that contains the encryption key to edit this paste."
+       data-bad-key-text="Decryption failed - the key in the link does not match this paste."
+       data-pending-text="Wait until the encrypted paste is decrypted before saving."
+       data-encrypt-failed-text="Encryption failed - the paste was not sent."></p>
+    {% endif %}
 
-    <form id="edit-form" class="paste-form paste-form-fullscreen" action="/edit/{{ paste.slug }}" method="post" data-paste-form data-markdown-form{% if paste.is_encrypted %} data-encrypted="true"{% endif %}>
+    <form id="edit-form" class="paste-form paste-form-fullscreen" action="/edit/{{ paste.slug }}" method="post" data-paste-form data-paste-slug="{{ paste.slug }}" data-markdown-form{% if paste.is_encrypted %} data-encrypted="true"{% endif %}>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="key" value="{{ key }}">
         {% if paste.is_encrypted %}<input type="hidden" name="encrypted" value="true">{% endif %}
@@ -85,7 +97,7 @@
             {% endif %}
         >
             <span class="validation-line-marker" aria-hidden="true"></span>
-            <textarea class="editor-source" name="content" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off">{{ form_values.content }}</textarea>
+            <textarea class="editor-source" name="content" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"{% if paste.is_encrypted %} readonly{% endif %}>{{ form_values.content }}</textarea>
         </label>
         <div class="editor-preview" data-editor-preview hidden>
             <div class="prose markdown-body" data-preview-content></div>
@@ -97,6 +109,7 @@
                 <input type="checkbox" checked disabled>
                 <span>Encrypted (zero-knowledge) - saved with the key from your link</span>
             </label>
+            <span class="editor-hint">Encrypted pastes can only be edited with the full link that includes the #key= fragment. Saving replaces the stored ciphertext; there is no server-side merge for encrypted pastes.</span>
             {% endif %}
             <span class="editor-hint">{{ t("visibility.hint") }}</span>
             <span class="editor-hint">Link to another paste: [[slug]] or [[slug|text]]</span>
