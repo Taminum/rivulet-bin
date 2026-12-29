@@ -14,7 +14,14 @@ from app.services import (
     _reveal_cookie_name,
     _verify_reveal_token,
 )
-from tests.access_utils import get_paste_row, new_client, set_expire_at, set_view_count
+from tests.access_utils import (
+    csrf_for,
+    get_paste_row,
+    new_client,
+    register_user,
+    set_expire_at,
+    set_view_count,
+)
 from tests.helpers import extract_csrf_token, publish_paste, slug_from_success_redirect
 
 
@@ -448,6 +455,154 @@ def test_limited_success_page_hides_title_without_edit_access(client, clients):
     assert allowed.status_code == 200
     assert title in allowed.text
     assert get_paste_row(slug).view_count == 0
+
+
+def test_reveal_grant_invalid_after_paste_id_reuse(client, clients):
+    settings = get_settings()
+    marker_one = "id-reuse-first-burn-16dd"
+    response = publish_paste(client, content=marker_one, expires="burn")
+    slug_one = slug_from_success_redirect(response)
+    row_one = get_paste_row(slug_one)
+    assert row_one is not None
+    first_id = row_one.id
+    first_key = row_one.edit_key
+    opened, _ = _confirm_and_open(client, slug_one)
+    assert opened.status_code == 303
+    old_token = client.cookies.get(_reveal_cookie_name(row_one))
+    assert old_token
+
+    csrf = extract_csrf_token(client.get("/").text)
+    deleted = client.post(
+        f"/edit/{slug_one}/delete",
+        data={"key": first_key, "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert deleted.status_code == 303
+    assert get_paste_row(slug_one) is None
+
+    marker_two = "id-reuse-second-private-27ee"
+    title_two = "Replacement Private Title"
+    response_two = publish_paste(
+        client,
+        content=marker_two,
+        title=title_two,
+        visibility="private",
+        expires="burn",
+    )
+    slug_two = slug_from_success_redirect(response_two)
+    row_two = get_paste_row(slug_two)
+    assert row_two is not None
+    assert row_two.id == first_id
+    assert row_two.edit_key != first_key
+    assert not _verify_reveal_token(row_two, old_token, settings)
+
+    denied = client.get(f"/{slug_two}")
+    assert denied.status_code == 403
+    assert marker_two not in denied.text
+    assert title_two not in denied.text
+    raw_denied = client.get(f"/raw/{slug_two}")
+    assert raw_denied.status_code == 403
+    assert marker_two not in raw_denied.text
+    assert get_paste_row(slug_two).view_count == 0
+
+
+def test_encrypted_confirm_preserves_fragment_client_side(client):
+    ciphertext = base64.b64encode(b"encrypted-fragment-secret-19aa").decode("ascii")
+    slug = _publish(
+        client,
+        content=ciphertext,
+        encrypted="true",
+        expires="burn",
+        title="Encrypted Fragment Title",
+    )
+    confirm = client.get(f"/{slug}")
+    assert confirm.status_code == 200
+    assert "data-reveal-form" in confirm.text
+    assert f'data-reveal-slug="{slug}"' in confirm.text
+    assert ciphertext not in confirm.text
+
+    script = client.get("/static/app.js")
+    assert script.status_code == 200
+    assert "rivulet-reveal-key" in script.text
+    assert "data-reveal-form" in script.text
+    assert "takeStoredRevealKey" in script.text
+
+
+def test_static_prefixed_custom_slug_still_gets_no_store(client):
+    marker = "static-prefix-marker-18ff"
+    slug = _publish(
+        client,
+        content=marker,
+        custom_slug="static-prefix-slug",
+        expires="burn",
+    )
+    assert slug == "static-prefix-slug"
+
+    confirm = client.get(f"/{slug}")
+    assert confirm.status_code == 200
+    assert "no-store" in confirm.headers.get("cache-control", "")
+    assert "no-cache" in confirm.headers.get("pragma", "")
+
+    opened, _ = _confirm_and_open(client, slug)
+    assert opened.status_code == 303
+    view = client.get(f"/{slug}")
+    assert view.status_code == 200
+    assert marker in view.text
+    assert "no-store" in view.headers.get("cache-control", "")
+
+    static = client.get("/static/styles.css")
+    assert static.status_code == 200
+    assert "no-store" not in static.headers.get("cache-control", "")
+
+
+def test_account_tag_cleanup_preserves_active_reveal_session(client, clients):
+    owner = clients()
+    assert register_user(owner, "tagowner") == owner
+    marker = "tag-grace-marker-20aa"
+    slug = "tag-grace-slug"
+    response = publish_paste(
+        owner,
+        content=marker,
+        custom_slug=slug,
+        expires="burn",
+    )
+    assert slug_from_success_redirect(response) == slug
+    row = get_paste_row(slug)
+    assert row is not None
+    assert row.owner_id is not None
+
+    reader = clients()
+    opened, _ = _confirm_and_open(reader, slug)
+    assert opened.status_code == 303
+    assert get_paste_row(slug).view_count == 1
+
+    csrf = csrf_for(owner, "/account")
+    expired_tag_update = owner.post(
+        f"/account/tags/{slug}",
+        data={"tags": "#later", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert expired_tag_update.status_code == 404
+    assert get_paste_row(slug) is not None
+    reader_view = reader.get(f"/{slug}")
+    assert reader_view.status_code == 200
+    assert marker in reader_view.text
+    assert reader.get(f"/raw/{slug}").text == marker
+
+    with SessionLocal() as session:
+        paste = session.query(Paste).filter_by(slug=slug).one()
+        paste.last_viewed_at = datetime.now(timezone.utc) - timedelta(
+            seconds=REVEAL_GRANT_TTL_SECONDS + 5
+        )
+        session.commit()
+
+    expired_after_grace = owner.post(
+        f"/account/tags/{slug}",
+        data={"tags": "#later", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert expired_after_grace.status_code == 404
+    assert get_paste_row(slug) is None
 
 
 def test_no_store_headers_on_sensitive_responses_and_static_stays_cacheable(client):

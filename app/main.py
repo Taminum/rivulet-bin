@@ -125,7 +125,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         if response is None:
             response = await call_next(request)
         self._apply_common_headers(response)
-        if not request.url.path.startswith("/static"):
+        if not request.url.path.startswith("/static/"):
             response.headers.setdefault("Cache-Control", "no-store")
             response.headers.setdefault("Pragma", "no-cache")
         if _is_sensitive_path(request.url.path):

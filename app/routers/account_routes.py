@@ -60,6 +60,7 @@ from app.services import (
     _can_user_delete_paste,
     _can_user_edit_paste,
     _check_rate_limit,
+    _cleanup_expired_paste,
     _clear_auth_cookie,
     _clear_history_cookie,
     _current_user,
@@ -911,7 +912,7 @@ def update_account_tags(
     if not _can_user_edit_paste(paste, current_user):
         raise HTTPException(status_code=403, detail="You can only edit tags on documents you can modify")
     if is_paste_expired(paste):
-        _delete_paste_with_links(session, paste)
+        _cleanup_expired_paste(session, paste)
         raise HTTPException(status_code=404, detail="Paste not found or expired")
 
     normalized_tags = _normalize_tags(tags)

@@ -120,11 +120,19 @@ deletion from the account page is unchanged.
   reader wins a one-time paste; the rest get 410 Gone.
 - The winner receives a short-lived (600 s / 10 minutes) signed reveal cookie
   `rivulet_reveal_<paste_id>` (HMAC-SHA256 with `SECRET_SALT`, `HttpOnly`,
-  `SameSite=Lax`, `Secure` on HTTPS). During that reading session `GET /{slug}`,
-  `/raw/{slug}` and `/raw/{slug}/pdf` work without consuming another view.
-  Before opening, `/raw` and `/raw/{slug}/pdf` for view-limited pastes return
-  403; after the grant expires another browser gets 410/404. Unlimited pastes
-  keep the direct view and raw/PDF behavior without a confirmation step.
+  `SameSite=Lax`, `Secure` on HTTPS). The token binds the paste ID and a
+  per-paste generation derived from `edit_key`, so a replacement paste that
+  reuses the same SQLite row ID after deletion is not authorized by an old
+  grant. During that reading session `GET /{slug}`, `/raw/{slug}` and
+  `/raw/{slug}/pdf` work without consuming another view. Before opening,
+  `/raw` and `/raw/{slug}/pdf` for view-limited pastes return 403; after the
+  grant expires another browser gets 410/404. Unlimited pastes keep the direct
+  view and raw/PDF behavior without a confirmation step.
+- Encrypted view links carry the decryption key only in the URL fragment
+  (`#key=...`). On the confirmation page the browser keeps that fragment in
+  `sessionStorage` scoped to the paste slug, then restores it after the
+  `POST /open` redirect; the key is never sent to the server or placed in the
+  form.
 - The `/success/{slug}` page for a view-limited paste requires edit access
   (`?key=`, owner or collaborator) and does not reveal the title to link
   holders before they open the material.

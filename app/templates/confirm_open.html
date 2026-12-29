@@ -13,7 +13,7 @@
         {{ t("reveal.message_views", count=remaining_views) }}
         {% endif %}
     </p>
-    <form method="post" action="/open/{{ slug }}" class="form-actions">
+    <form method="post" action="/open/{{ slug }}" class="form-actions" data-reveal-form data-reveal-slug="{{ slug }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {% if view_key %}<input type="hidden" name="key" value="{{ view_key }}">{% endif %}
         <button type="submit" class="button primary">{{ t("reveal.open_button") }}</button>

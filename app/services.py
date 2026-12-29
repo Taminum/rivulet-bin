@@ -2520,6 +2520,15 @@ def _reveal_signature(payload: str, settings: Settings) -> str:
     ).hexdigest()
 
 
+def _reveal_generation(paste: Paste, settings: Settings) -> str:
+    material = f"reveal-generation:{paste.id}:{paste.edit_key}".encode("utf-8")
+    return hmac.new(
+        settings.secret_salt.encode("utf-8"),
+        material,
+        hashlib.sha256,
+    ).hexdigest()[:32]
+
+
 def _issue_reveal_token(
     paste: Paste,
     settings: Settings,
@@ -2528,7 +2537,8 @@ def _issue_reveal_token(
 ) -> tuple[str, int]:
     reference = _as_utc(now) or datetime.now(timezone.utc)
     expires_at = int(reference.timestamp()) + REVEAL_GRANT_TTL_SECONDS
-    payload = f"{paste.id}.{expires_at}.{secrets.token_urlsafe(12)}"
+    generation = _reveal_generation(paste, settings)
+    payload = f"{paste.id}.{generation}.{expires_at}.{secrets.token_urlsafe(12)}"
     return f"{payload}.{_reveal_signature(payload, settings)}", REVEAL_GRANT_TTL_SECONDS
 
 
@@ -2542,13 +2552,15 @@ def _verify_reveal_token(
     if not token:
         return False
     parts = token.split(".")
-    if len(parts) != 4:
+    if len(parts) != 5:
         return False
-    paste_id, expires_at_raw, nonce, signature = parts
+    paste_id, generation, expires_at_raw, nonce, signature = parts
     if paste_id != str(paste.id) or not nonce:
         return False
-    payload = f"{paste_id}.{expires_at_raw}.{nonce}"
+    payload = f"{paste_id}.{generation}.{expires_at_raw}.{nonce}"
     if not hmac.compare_digest(signature, _reveal_signature(payload, settings)):
+        return False
+    if not hmac.compare_digest(generation, _reveal_generation(paste, settings)):
         return False
     try:
         expires_at = int(expires_at_raw)
