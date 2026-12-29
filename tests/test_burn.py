@@ -492,9 +492,14 @@ def test_reveal_grant_invalid_after_paste_id_reuse(client, clients):
     slug_two = slug_from_success_redirect(response_two)
     row_two = get_paste_row(slug_two)
     assert row_two is not None
-    assert row_two.id == first_id
+    if row_two.id == first_id:
+        assert not _verify_reveal_token(row_two, old_token, settings)
+    else:
+        # PostgreSQL sequences never reuse ids; exercise the same id+edit_key binding directly.
+        reuse_candidate = Paste(id=first_id, edit_key=row_two.edit_key)
+        assert not _verify_reveal_token(reuse_candidate, old_token, settings)
+        assert not _verify_reveal_token(row_two, old_token, settings)
     assert row_two.edit_key != first_key
-    assert not _verify_reveal_token(row_two, old_token, settings)
 
     denied = client.get(f"/{slug_two}")
     assert denied.status_code == 403

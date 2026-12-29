@@ -124,6 +124,14 @@
 - Команда не ставит финальный штамп «принято»; Джемма проверяет реализацию независимо; решение о выходе в production — за владельцем.
 - `main` и GHCR до приёмки не трогаем; финальный RC — PR `revitalization` → `main`; мерж — только после завершения программы и приёмки владельцем.
 
+### D-13. Формальные миграции Alembic, UTC и порядок запуска
+
+- **Alembic вместо рукописного DDL.** `0001_baseline` — замороженная схема e1ac0da (таблицы, колонки, индексы, уникальные ограничения); `0002_revitalization_schema` обновляет legacy-схему f2acec5 и более старые установки без потери данных: добавляет `visibility` (legacy → `unlisted`), `session_version`/`session_epoch`, исправляет булевы default на переносимый `FALSE`/`0`, конвертирует naive `expire_at` в `TIMESTAMPTZ` (UTC) на PostgreSQL, бэкфиллит `creator_id`/`last_editor_id` из `owner_id`, синхронизирует последовательности id на PostgreSQL. Повторный `upgrade head` идемпотентен.
+- **Порядок запуска.** Docker-образ использует `docker-entrypoint.sh`: `python -m alembic upgrade head`, затем `exec` Uvicorn (работает и при переопределении `command` в Compose). Для локального запуска и не-Docker установок команда `alembic upgrade head` документирована в README. Startup приложения больше не выполняет DDL и полные `UPDATE`; он только чистит истёкшие пасты и падает с понятным сообщением, если схема не инициализирована. Для legacy-установок поддерживаются оба пути: прямой `alembic upgrade head` (baseline определяет существующие таблицы) и `alembic stamp 0001_baseline && alembic upgrade head`.
+- **UTC/timezone.** Все временные метки хранятся в UTC. PostgreSQL: `TIMESTAMP WITH TIME ZONE` + `SET TIME ZONE 'UTC'` на соединении; SQLite: naive UTC (конвенция SQLAlchemy). `expire_at` сравнивается одинаково на SQLite и PostgreSQL; legacy naive-значения на PostgreSQL трактуются как UTC при конвертации.
+- **Backup/restore и откат.** Перед миграцией — backup (`pg_dump -Fc` для PostgreSQL, копия файла/`.backup` для SQLite) и проверенный restore. Основной план отката — восстановление backup + предыдущий образ; `alembic downgrade` (удаляет новые колонки/данные) допустим только на тестовом/стейджинге.
+- **Проверка.** CI-job `postgres` на `postgres:16` прогоняет весь pytest против PostgreSQL, тесты миграций и rehearsal: legacy-схема f2acec5 с синтетическими данными → backup до → `upgrade head` → проверка переноса всех сущностей → backup после → restore в чистую БД → проверка. Локальный прогон SQLite дополняет матрицу; production-миграция без разрешения владельца не выполняется.
+
 ## Открытые вопросы владельцу
 
 - **UX-концепция:** выбор из 2–3 вариантов RIVU-7 — за владельцем.

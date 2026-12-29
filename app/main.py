@@ -6,8 +6,10 @@ import secrets
 from pathlib import Path
 from urllib.parse import urlparse
 
+from sqlalchemy.exc import OperationalError, ProgrammingError
+
 from app.config import Settings, get_settings
-from app.database import SessionLocal, init_database
+from app.database import SessionLocal
 from fastapi import (
     FastAPI,
     Request,
@@ -172,9 +174,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.on_event("startup")
     def on_startup() -> None:
-        init_database()
-        with SessionLocal() as session:
-            _purge_expired_pastes(session)
+        try:
+            with SessionLocal() as session:
+                _purge_expired_pastes(session)
+        except (OperationalError, ProgrammingError) as exc:
+            message = str(exc).lower()
+            if "no such table" in message or 'relation "pastes" does not exist' in message:
+                raise RuntimeError(
+                    "Database schema is not initialized. Run `alembic upgrade head` before starting the app."
+                ) from exc
+            raise
 
     app.include_router(pages.router)
     app.include_router(auth_routes.router)

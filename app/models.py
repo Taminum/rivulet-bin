@@ -2,11 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.auth import generate_session_epoch
-from app.database import Base
+from app.db_base import Base
 
 
 class User(Base):
@@ -65,8 +65,8 @@ class Paste(Base):
     content: Mapped[str] = mapped_column(Text())
     syntax: Mapped[str] = mapped_column(String(40), default="auto")
     view_mode: Mapped[str] = mapped_column(String(20), default="code")
-    is_url: Mapped[bool] = mapped_column(Boolean, default=False)
-    is_encrypted: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_url: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    is_encrypted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     visibility: Mapped[str] = mapped_column(String(16), default="unlisted", server_default="unlisted", index=True)
     edit_key: Mapped[str] = mapped_column(String(64), index=True)
     view_count: Mapped[int] = mapped_column(Integer, default=0)

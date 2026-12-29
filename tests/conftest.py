@@ -6,8 +6,12 @@ from pathlib import Path
 
 import pytest
 
-_DB_PATH = Path(tempfile.mkdtemp(prefix="rivulet-tests-")) / "test.db"
-os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH.as_posix()}"
+_EXPLICIT_TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "").strip()
+if _EXPLICIT_TEST_DATABASE_URL:
+    os.environ["DATABASE_URL"] = _EXPLICIT_TEST_DATABASE_URL
+else:
+    _DB_PATH = Path(tempfile.mkdtemp(prefix="rivulet-tests-")) / "test.db"
+    os.environ["DATABASE_URL"] = f"sqlite:///{_DB_PATH.as_posix()}"
 os.environ["SECRET_SALT"] = "test-secret-salt-0123456789abcdef0123456789abcdef"
 os.environ["ENVIRONMENT"] = "development"
 

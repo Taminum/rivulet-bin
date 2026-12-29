@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.database import SessionLocal
+from app.database import SessionLocal, engine
 from app.main import app
 from app.models import Bookmark, Note, Paste, PasteCollaborator, PasteRevision, User
 from app.services import _bump_session_version
@@ -75,7 +75,11 @@ def test_deleted_account_cookie_cannot_authenticate_reused_sqlite_id(client):
         assert register_user(new_client, "newalice").status_code == 303
         with SessionLocal() as session:
             new_user = session.scalar(select(User).where(User.username == "newalice"))
-            assert new_user.id == old_id
+            if engine.dialect.name == "sqlite":
+                assert new_user.id == old_id
+            else:
+                # PostgreSQL sequences do not reuse ids; the old token must still be rejected.
+                assert new_user.id != old_id
             assert new_user.session_version == 0
             assert new_user.session_epoch != old_epoch
 
