@@ -13,11 +13,16 @@ AUTH_COOKIE_NAME = "rivulet_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 30
 PASSWORD_ITERATIONS = 200_000
 
+def generate_session_epoch() -> str:
+    return secrets.token_hex(16)
+
+
 @dataclass(frozen=True)
 class SessionToken:
     user_id: int
     issued_at: int
     session_version: int
+    session_epoch: str
     nonce: str
 
 
@@ -59,12 +64,13 @@ def create_session_token(
     secret_salt: str,
     *,
     session_version: int = 0,
+    session_epoch: str = "",
     issued_at: int | None = None,
     nonce: str | None = None,
 ) -> str:
     issued_at = issued_at or int(time.time())
     nonce = nonce or secrets.token_urlsafe(16)
-    payload = f"{user_id}:{issued_at}:{session_version}:{nonce}"
+    payload = f"{user_id}:{issued_at}:{session_version}:{session_epoch}:{nonce}"
     signature = _sign_value(payload, secret_salt)
     encoded = base64.urlsafe_b64encode(f"{payload}:{signature}".encode("utf-8")).decode("utf-8")
     return encoded.rstrip("=")
@@ -76,17 +82,26 @@ def read_session_token(token: str | None, secret_salt: str) -> SessionToken | No
 
     try:
         decoded = _urlsafe_b64decode(token).decode("utf-8")
-        user_id_value, issued_at_value, session_version_value, nonce, signature = decoded.split(":", maxsplit=4)
+        (
+            user_id_value,
+            issued_at_value,
+            session_version_value,
+            session_epoch,
+            nonce,
+            signature,
+        ) = decoded.split(":", maxsplit=5)
         user_id = int(user_id_value)
         issued_at = int(issued_at_value)
         session_version = int(session_version_value)
     except (TypeError, ValueError):
         return None
 
+    if not session_epoch or len(session_epoch) > 128:
+        return None
     if not nonce or len(nonce) > 128:
         return None
 
-    payload = f"{user_id}:{issued_at}:{session_version}:{nonce}"
+    payload = f"{user_id}:{issued_at}:{session_version}:{session_epoch}:{nonce}"
     expected_signature = _sign_value(payload, secret_salt)
     if not hmac.compare_digest(signature, expected_signature):
         return None
@@ -98,6 +113,7 @@ def read_session_token(token: str | None, secret_salt: str) -> SessionToken | No
         user_id=user_id,
         issued_at=issued_at,
         session_version=session_version,
+        session_epoch=session_epoch,
         nonce=nonce,
     )
 

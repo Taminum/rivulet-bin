@@ -90,7 +90,7 @@ from markupsafe import (
     Markup,
     escape,
 )
-from sqlalchemy import and_, delete, not_, or_, select, update
+from sqlalchemy import and_, delete, func, not_, or_, select, update
 from sqlalchemy.orm import (
     Session,
     joinedload,
@@ -692,7 +692,10 @@ def _current_user(request: Request, session: Session, settings: Settings) -> Use
     token = request.cookies.get(AUTH_COOKIE_NAME)
     session_token = read_session_token(token, settings.secret_salt)
     user = session.get(User, session_token.user_id) if session_token else None
-    if user is not None and (user.session_version or 0) != session_token.session_version:
+    if user is not None and (
+        (user.session_version or 0) != session_token.session_version
+        or not hmac.compare_digest(user.session_epoch or "", session_token.session_epoch)
+    ):
         user = None
     request.state.current_user = user
     request.state.current_user_loaded = True
@@ -725,19 +728,39 @@ def _set_preference_cookies(response: Response, user: User, request: Request) ->
         samesite="lax",
     )
 
-def _set_auth_cookie(response: Response, user: User, settings: Settings, request: Request) -> None:
+def _set_auth_cookie(
+    response: Response,
+    user: User,
+    settings: Settings,
+    request: Request,
+    *,
+    session_version: int | None = None,
+) -> None:
     response.set_cookie(
         AUTH_COOKIE_NAME,
         create_session_token(
             user.id,
             settings.secret_salt,
-            session_version=user.session_version or 0,
+            session_version=(user.session_version or 0) if session_version is None else session_version,
+            session_epoch=user.session_epoch,
         ),
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
         secure=_is_https_request(request),
         samesite="lax",
     )
+
+
+def _bump_session_version(session: Session, user_id: int) -> int:
+    new_version = session.scalar(
+        update(User)
+        .where(User.id == user_id)
+        .values(session_version=func.coalesce(User.session_version, 0) + 1)
+        .returning(User.session_version)
+    )
+    session.commit()
+    return int(new_version or 0)
+
 
 def _clear_auth_cookie(response: Response, request: Request) -> None:
     response.delete_cookie(

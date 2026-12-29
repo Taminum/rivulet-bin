@@ -31,16 +31,24 @@ self-hosters who deploy the app behind a reverse proxy.
 ## Sessions, CSRF and cookies
 
 Session cookie `rivulet_session` is an HMAC-SHA256-signed token containing
-`user_id`, `issued_at`, a per-login random nonce and the user's
-`session_version`. Tokens are unique per login. The server rejects a token
-whose `session_version` no longer matches the user row.
+`user_id`, `issued_at`, the user's `session_version`, the account's random
+`session_epoch`, and a per-login random nonce. Tokens are unique per login.
+The server rejects a token whose `session_version` or `session_epoch` no
+longer matches the user row. The random `session_epoch` is created with each
+account (and backfilled for existing rows during startup migration), so a
+cookie from a deleted account cannot authenticate a newly registered account
+even when SQLite reuses the deleted numeric `user_id`.
 
 - **Logout** is `POST /logout` with a CSRF token. It increments
-  `session_version`, which invalidates every token issued before the logout
-  (all devices), and clears the auth and history cookies.
+  `session_version` atomically in the database (`UPDATE ... SET
+  session_version = session_version + 1 RETURNING session_version`), which
+  invalidates every token issued before the logout (all devices), and clears
+  the auth and history cookies.
 - **Password change** (`POST /account/settings/password`) verifies the current
-  password, increments `session_version` (invalidating every old token) and
-  issues a fresh cookie for the current browser.
+  password, atomically increments `session_version` (invalidating every old
+  token) and issues a fresh cookie with the returned version for the current
+  browser. Concurrent logouts/password changes cannot roll the version
+  backward.
 - **Account deletion** (`POST /account/settings/delete`) requires the current
   password and an explicit confirmation checkbox, deletes the user and all
   owned pastes/bookmarks/notes, removes the user's collaborator memberships and

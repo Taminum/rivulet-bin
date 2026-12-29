@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.main import app
 from app.models import Bookmark, Note, Paste, PasteCollaborator, PasteRevision, User
+from app.services import _bump_session_version
 from tests.helpers import extract_csrf_token, publish_paste, slug_from_success_redirect
 from tests.session_helpers import csrf_from, edit_key_from_success, login_user, register_user
 
@@ -29,6 +30,59 @@ def test_legacy_session_token_format_is_rejected():
         response = stale_client.get("/account", follow_redirects=False)
         assert response.status_code == 303
         assert response.headers["location"].startswith("/login")
+
+
+def test_session_version_bump_is_atomic_against_stale_orm_state():
+    with SessionLocal() as setup:
+        user = User(username="atomicuser", password_hash="x")
+        setup.add(user)
+        setup.commit()
+        user_id = user.id
+
+    with SessionLocal() as stale_session, SessionLocal() as fresh_session:
+        stale_user = stale_session.get(User, user_id)
+        assert stale_user is not None
+        assert stale_user.session_version == 0
+        assert _bump_session_version(fresh_session, user_id) == 1
+        assert _bump_session_version(stale_session, user_id) == 2
+
+    with SessionLocal() as check_session:
+        assert check_session.get(User, user_id).session_version == 2
+
+
+def test_deleted_account_cookie_cannot_authenticate_reused_sqlite_id(client):
+    assert register_user(client, "oldalice").status_code == 303
+    old_token = client.cookies.get("rivulet_session")
+    with SessionLocal() as session:
+        old_user = session.scalar(select(User).where(User.username == "oldalice"))
+        old_id = old_user.id
+        old_epoch = old_user.session_epoch
+    assert old_id and old_epoch
+
+    token = csrf_from(client, "/account?tab=settings")
+    deleted = client.post(
+        "/account/settings/delete",
+        data={
+            "current_password": "password123",
+            "confirm_delete": "yes",
+            "csrf_token": token,
+        },
+        follow_redirects=False,
+    )
+    assert deleted.status_code == 303
+
+    with TestClient(app) as new_client:
+        assert register_user(new_client, "newalice").status_code == 303
+        with SessionLocal() as session:
+            new_user = session.scalar(select(User).where(User.username == "newalice"))
+            assert new_user.id == old_id
+            assert new_user.session_version == 0
+            assert new_user.session_epoch != old_epoch
+
+    with TestClient(app, cookies={"rivulet_session": old_token}) as stale_client:
+        stale = stale_client.get("/account", follow_redirects=False)
+        assert stale.status_code == 303
+        assert stale.headers["location"].startswith("/login")
 
 
 def test_logout_requires_post_and_csrf(client):

@@ -53,6 +53,7 @@ from app.services import (
     PROFILE_IMPORT_LIMIT,
     _assert_csrf,
     _bookmark_form_state,
+    _bump_session_version,
     _build_account_redirect_url,
     _build_profile_export_payload,
     _can_user_delete_paste,
@@ -224,12 +225,12 @@ def change_account_password(
         )
 
     current_user.password_hash = hash_password(new_password)
-    current_user.session_version = (current_user.session_version or 0) + 1
     session.add(current_user)
     session.commit()
+    new_version = _bump_session_version(session, current_user.id)
     redirect_url = _build_account_redirect_url(request, "settings", notice="password_updated")
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
-    _set_auth_cookie(response, current_user, settings, request)
+    _set_auth_cookie(response, current_user, settings, request, session_version=new_version)
     return response
 
 

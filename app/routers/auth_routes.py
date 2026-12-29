@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from app.services import (
     _assert_csrf,
+    _bump_session_version,
     _check_rate_limit,
     _clear_auth_cookie,
     _clear_history_cookie,
@@ -226,9 +227,7 @@ def logout(
     _assert_csrf(request, csrf_token)
     current_user = _current_user(request, session, settings)
     if current_user is not None:
-        current_user.session_version = (current_user.session_version or 0) + 1
-        session.add(current_user)
-        session.commit()
+        _bump_session_version(session, current_user.id)
     response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
     _clear_auth_cookie(response, request)
     _clear_history_cookie(response, request)
