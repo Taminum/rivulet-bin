@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import LargeBinary, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.models import Paste, PasteRevision
@@ -39,8 +39,15 @@ def _serialize_day(value: object) -> str:
     return str(value)
 
 
+def _content_byte_length(session: Session):
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        return func.octet_length(PasteRevision.content)
+    return func.length(cast(PasteRevision.content, LargeBinary))
+
+
 def collect_revision_metrics(session: Session, *, top_limit: int = 10) -> RevisionMetrics:
-    content_length = func.length(PasteRevision.content)
+    content_length = _content_byte_length(session)
     total_revisions, total_bytes, max_bytes = session.execute(
         select(
             func.count(PasteRevision.id),

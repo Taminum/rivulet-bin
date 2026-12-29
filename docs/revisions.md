@@ -30,29 +30,31 @@
 python scripts/revision_metrics.py
 ```
 
-Он выводит JSON: `total_revisions`, `total_content_bytes`, `average_content_bytes`, `max_content_bytes`, `by_event`, `top_pastes` (топ-10 по сумме байт контента), `growth_by_day` (число ревизий и байт по дням). Реализация — `app/revision_metrics.py::collect_revision_metrics`, переносима между SQLite и PostgreSQL (использует `length`, `coalesce`, `sum`, `date`).
+Он выводит JSON: `total_revisions`, `total_content_bytes`, `average_content_bytes`, `max_content_bytes`, `by_event`, `top_pastes` (топ-10 по сумме байт контента), `growth_by_day` (число ревизий и байт по дням). `content_bytes` — именно UTF-8 байты, а не число символов. Реализация — `app/revision_metrics.py::collect_revision_metrics`: для SQLite используется `length(CAST(content AS BLOB))`, для PostgreSQL — `octet_length(content)`; остальные функции (`coalesce`, `sum`, `date`) переносимы между диалектами.
 
-То же самое можно получить SQL-запросами:
+То же самое можно получить SQL-запросами (ниже вариант для SQLite; в PostgreSQL замените `LENGTH(CAST(... AS BLOB))` на `OCTET_LENGTH(...)`):
 
 ```sql
 -- Общий объём истории
 SELECT COUNT(*) AS revisions,
-       COALESCE(SUM(LENGTH(content)), 0) AS content_bytes,
-       COALESCE(MAX(LENGTH(content)), 0) AS max_revision_bytes
+       COALESCE(SUM(LENGTH(CAST(content AS BLOB))), 0) AS content_bytes,
+       COALESCE(MAX(LENGTH(CAST(content AS BLOB))), 0) AS max_revision_bytes
 FROM paste_revisions;
 
 -- По событиям
 SELECT event, COUNT(*) FROM paste_revisions GROUP BY event;
 
 -- Топ материалов по объёму истории
-SELECT p.slug, COUNT(r.id) AS revisions, COALESCE(SUM(LENGTH(r.content)), 0) AS content_bytes
+SELECT p.slug, COUNT(r.id) AS revisions,
+       COALESCE(SUM(LENGTH(CAST(r.content AS BLOB))), 0) AS content_bytes
 FROM paste_revisions r JOIN pastes p ON p.id = r.paste_id
 GROUP BY p.id, p.slug
 ORDER BY content_bytes DESC
 LIMIT 10;
 
 -- Рост по дням
-SELECT DATE(created_at) AS day, COUNT(*) AS revisions, COALESCE(SUM(LENGTH(content)), 0) AS content_bytes
+SELECT DATE(created_at) AS day, COUNT(*) AS revisions,
+       COALESCE(SUM(LENGTH(CAST(content AS BLOB))), 0) AS content_bytes
 FROM paste_revisions
 GROUP BY DATE(created_at)
 ORDER BY day;

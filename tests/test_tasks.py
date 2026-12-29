@@ -31,6 +31,9 @@ TASK_CASES = {
     "crlf": "- [ ] a\r\n- [x] b\r\n",
     "no_space_after_marker": "- [x]done\n- [ ] real",
     "ordered_paren_not_list": "1) [ ] paren\n2) [ ] second",
+    "html_pre_ignored": "<pre>\n- [ ] example\n</pre>\n\n- [ ] real",
+    "html_code_ignored": "<code>\n- [ ] example\n</code>\n\n- [ ] real",
+    "inline_code_html_tag": "Use `<pre>` for code\n\n- [ ] real",
 }
 
 
@@ -66,6 +69,12 @@ def test_parse_render_toggle_share_one_index_model(name):
         assert len(items) == 1
     if name == "ordered_paren_not_list":
         assert len(items) == 0
+    if name in {"html_pre_ignored", "html_code_ignored"}:
+        assert len(items) == 1
+        assert rendered.count("task-checkbox") == 1
+        assert "- [ ] example" in rendered
+    if name == "inline_code_html_tag":
+        assert len(items) == 1
 
     for item in items:
         result = toggle_task_item(content, item.index)
@@ -94,6 +103,41 @@ def test_parse_render_toggle_share_one_index_model(name):
 
     assert toggle_task_item(content, len(items)) is None
     assert toggle_task_item(content, -1) is None
+
+
+def test_raw_html_code_blocks_are_not_toggled(client):
+    content = "<pre>\n- [ ] example\n</pre>\n\n- [ ] real"
+    items = parse_task_items(content)
+    assert len(items) == 1
+    assert items[0].line_index == 4
+    assert items[0].checked is False
+    toggled, checked = toggle_task_item(content, 0)
+    assert checked is True
+    assert toggled == "<pre>\n- [ ] example\n</pre>\n\n- [x] real"
+    assert toggle_task_item(content, 1) is None
+
+    published = publish_paste(
+        client,
+        content=content,
+        custom_slug="html-pre-tasks",
+        syntax="markdown",
+        mode="markdown",
+    )
+    slug, key = edit_key_from_success(published)
+    view = client.get(f"/{slug}", params={"key": key})
+    assert view.status_code == 200
+    assert view.text.count("task-checkbox") == 1
+    assert "- [ ] example" in view.text
+    csrf = csrf_for(client, "/")
+    response = client.post(
+        f"/toggle/{slug}",
+        data={"task_index": 0, "key": key, "csrf_token": csrf},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"checked": True}
+    row = get_paste_row(slug)
+    assert row is not None
+    assert row.content == "<pre>\n- [ ] example\n</pre>\n\n- [x] real"
 
 
 def test_nested_checklist_toggle_does_not_touch_neighbours():

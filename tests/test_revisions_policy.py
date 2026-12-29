@@ -68,8 +68,9 @@ def test_history_is_not_pruned_and_metrics_report_volume(client):
 
         metrics = collect_revision_metrics(session)
         assert metrics.total_revisions == 5
-        assert metrics.total_content_bytes == sum(len(content) for content in [*contents, revisions[4].content])
-        assert metrics.max_content_bytes == max(len(content) for content in [*contents, revisions[4].content])
+        expected_bytes = [len(content.encode("utf-8")) for content in [*contents, revisions[4].content]]
+        assert metrics.total_content_bytes == sum(expected_bytes)
+        assert metrics.max_content_bytes == max(expected_bytes)
         assert metrics.average_content_bytes == metrics.total_content_bytes / 5
         assert metrics.by_event == {"created": 1, "saved": 3, "toggled": 1}
         assert metrics.top_pastes[0]["slug"] == slug
@@ -84,3 +85,27 @@ def test_history_is_not_pruned_and_metrics_report_volume(client):
         snapshot = client.get(f"/revisions/{slug}/{number}", params={"key": key})
         assert snapshot.status_code == 200
     assert get_paste_row(slug).content == "- [ ] fourth"
+
+
+def test_revision_metrics_count_utf8_bytes(client):
+    content = "Привет"
+    published = publish_paste(
+        client,
+        content=content,
+        title="Bytes paste",
+        custom_slug="bytes-paste",
+        syntax="markdown",
+        mode="markdown",
+    )
+    assert edit_key_from_success(published)
+    expected = len(content.encode("utf-8"))
+    assert expected == 12
+
+    with SessionLocal() as session:
+        metrics = collect_revision_metrics(session)
+    assert metrics.total_revisions == 1
+    assert metrics.total_content_bytes == expected
+    assert metrics.max_content_bytes == expected
+    assert metrics.average_content_bytes == float(expected)
+    assert metrics.top_pastes[0]["content_bytes"] == expected
+    assert metrics.growth_by_day[0]["content_bytes"] == expected

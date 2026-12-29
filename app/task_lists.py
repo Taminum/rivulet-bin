@@ -8,6 +8,14 @@ LIST_MARKER_RE = re.compile(r"^(?P<marker>[-*+]|\d{1,9}\.)(?P<space>[ \t]+|$)")
 TASK_MARKER_RE = re.compile(r"^\[([ xX])\](?=\s|$)")
 BLOCKQUOTE_PREFIX_RE = re.compile(r"^ {0,3}> ?")
 FENCE_OPEN_RE = re.compile(r"^(?P<fence>`{3,}|~{3,})")
+HTML_CODE_OPEN_RE = {
+    "pre": re.compile(r"<pre\b", re.IGNORECASE),
+    "code": re.compile(r"<code\b", re.IGNORECASE),
+}
+HTML_CODE_CLOSE_RE = {
+    "pre": re.compile(r"</pre\s*>", re.IGNORECASE),
+    "code": re.compile(r"</code\s*>", re.IGNORECASE),
+}
 TASK_TOKEN_RE_TEMPLATE = r"RIVTASKT{nonce}I(\d+)C([01])E"
 TASK_CHECKBOX_INPUT_RE = re.compile(
     r'(<input type="checkbox" class="task-checkbox" data-task-index="\d+"(?: checked)?)( disabled)?>'
@@ -42,6 +50,28 @@ def _leading_whitespace_length(line: str) -> int:
     return length
 
 
+def _strip_inline_code(line: str) -> str:
+    parts: list[str] = []
+    index = 0
+    length = len(line)
+    while index < length:
+        if line[index] == "`":
+            end = index
+            while end < length and line[end] == "`":
+                end += 1
+            ticks = line[index:end]
+            close = line.find(ticks, end)
+            if close == -1:
+                parts.append(line[index:])
+                break
+            parts.append(" ")
+            index = close + len(ticks)
+            continue
+        parts.append(line[index])
+        index += 1
+    return "".join(parts)
+
+
 def _strip_blockquote_prefixes(line: str) -> tuple[str, int]:
     offset = 0
     while True:
@@ -63,6 +93,7 @@ def parse_task_items(content: str) -> list[TaskItem]:
     in_fence = False
     fence_char = ""
     fence_length = 0
+    html_code_tag: str | None = None
 
     for line_index, raw_line in enumerate(lines):
         line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
@@ -78,11 +109,26 @@ def parse_task_items(content: str) -> list[TaskItem]:
                 if not tail:
                     in_fence = False
             continue
+        if html_code_tag:
+            if HTML_CODE_CLOSE_RE[html_code_tag].search(line):
+                html_code_tag = None
+            continue
         if fence_match and (indent_width <= 3 or list_stack):
             fence = fence_match.group("fence")
             in_fence = True
             fence_char = fence[0]
             fence_length = len(fence)
+            continue
+
+        html_scan_line = _strip_inline_code(line)
+        opened_html_code = None
+        for tag_name in ("pre", "code"):
+            open_match = HTML_CODE_OPEN_RE[tag_name].search(html_scan_line)
+            if open_match and not HTML_CODE_CLOSE_RE[tag_name].search(html_scan_line, open_match.end()):
+                opened_html_code = tag_name
+                break
+        if opened_html_code:
+            html_code_tag = opened_html_code
             continue
 
         if not stripped:

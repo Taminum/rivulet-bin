@@ -565,42 +565,7 @@ _WIKI_BLOCK_TAGS = {
 _WIKI_LINK_HTML_RE = re.compile(r"^\[\[([a-zA-Z0-9_-]{3,64})(?:\|([^\]\n]+))?\]\]$")
 
 
-def _apply_wiki_links(
-    html: str,
-    session: Session,
-    current_user: User | None = None,
-    key: str | None = None,
-    *,
-    language: str = "en",
-) -> Markup:
-    if "[[" not in html:
-        return Markup(html)
-
-    existing_cache: dict[str, bool] = {}
-
-    def _slug_exists(slug: str) -> bool:
-        if slug not in existing_cache:
-            candidate = session.scalar(
-                select(Paste).where(Paste.slug == slug, *active_paste_conditions())
-            )
-            existing_cache[slug] = bool(
-                candidate is not None and can_read_paste(candidate, current_user, key)
-            )
-        return existing_cache[slug]
-
-    def _render_link(raw: str) -> str | None:
-        match = _WIKI_LINK_HTML_RE.match(raw)
-        if not match:
-            return None
-        slug = match.group(1)
-        raw_label = match.group(2)
-        label_source = html_module.unescape(raw_label) if raw_label is not None else slug
-        label = html_module.escape(label_source, quote=False)
-        if _slug_exists(slug):
-            return f'<a class="wiki-link" href="/{slug}">{label}</a>'
-        missing_title = str(escape(translate(language, "wiki.not_found")))
-        return f'<span class="wiki-link-broken" title="{missing_title}">{label}</span>'
-
+def _transform_wiki_links(html: str, resolver) -> str:
     parts: list[str] = []
     pending: str | None = None
     code_depth = 0
@@ -638,7 +603,7 @@ def _apply_wiki_links(
                     flush_pending()
                 return
             pending += text[index : close + 2]
-            rendered = _render_link(pending)
+            rendered = resolver(pending)
             parts.append(rendered if rendered is not None else pending)
             pending = None
             index = close + 2
@@ -664,7 +629,59 @@ def _apply_wiki_links(
             append_text(token)
 
     flush_pending()
-    return Markup("".join(parts))
+    return "".join(parts)
+
+
+_WIKI_LOOKUP_BATCH_SIZE = 400
+
+
+def _apply_wiki_links(
+    html: str,
+    session: Session,
+    current_user: User | None = None,
+    key: str | None = None,
+    *,
+    language: str = "en",
+) -> Markup:
+    if "[[" not in html:
+        return Markup(html)
+
+    slugs: set[str] = set()
+
+    def _collect_slugs(raw: str) -> None:
+        match = _WIKI_LINK_HTML_RE.match(raw)
+        if match:
+            slugs.add(match.group(1))
+        return None
+
+    _transform_wiki_links(html, _collect_slugs)
+
+    existing: set[str] = set()
+    slug_list = sorted(slugs)
+    for start in range(0, len(slug_list), _WIKI_LOOKUP_BATCH_SIZE):
+        batch = slug_list[start : start + _WIKI_LOOKUP_BATCH_SIZE]
+        candidates = session.scalars(
+            select(Paste).where(Paste.slug.in_(batch), *active_paste_conditions())
+        ).all()
+        existing.update(
+            paste.slug for paste in candidates if can_read_paste(paste, current_user, key)
+        )
+
+    missing_title = str(escape(translate(language, "wiki.not_found")))
+
+    def _resolve(raw: str) -> str | None:
+        match = _WIKI_LINK_HTML_RE.match(raw)
+        if not match:
+            return None
+        slug = match.group(1)
+        raw_label = match.group(2)
+        label_source = html_module.unescape(raw_label) if raw_label is not None else slug
+        label = html_module.escape(label_source, quote=False)
+        if slug in existing:
+            return f'<a class="wiki-link" href="/{slug}">{label}</a>'
+        return f'<span class="wiki-link-broken" title="{missing_title}">{label}</span>'
+
+    return Markup(_transform_wiki_links(html, _resolve))
 
 def _apply_task_lists(html: str, editable: bool) -> Markup:
     return Markup(apply_task_editability(html, editable))
