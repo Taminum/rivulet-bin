@@ -5,7 +5,10 @@ from fastapi import (
     Depends,
     Query,
     Request,
-    status,
+)
+from app.access import (
+    DEFAULT_VISIBILITY,
+    public_search_conditions,
 )
 from app.config import (
     Settings,
@@ -18,9 +21,10 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.services import (
+    PUBLIC_SEARCH_QUERY_MAX_LENGTH,
+    PUBLIC_SEARCH_RESULT_LIMIT,
     VALID_MODE_VALUES,
     VALID_SYNTAX_VALUES,
-    _active_paste_conditions,
     _base_context,
     _current_user,
     _history_items,
@@ -69,9 +73,15 @@ def home(
                 "syntax": requested_syntax,
                 "mode": requested_mode,
                 "expires": "never",
+                "visibility": DEFAULT_VISIBILITY,
             },
             error=None,
-            history_items=_history_items(request, session),
+            history_items=_history_items(
+                request,
+                session,
+                current_user=current_user,
+                settings=settings,
+            ),
         ),
     )
 
@@ -101,17 +111,18 @@ def search_page(
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
     _purge_expired_pastes(session)
+    query = q.strip()[:PUBLIC_SEARCH_QUERY_MAX_LENGTH]
     results = []
-    if q.strip():
-        pattern = f"%{_escape_like(q.strip())}%"
+    if query:
+        pattern = f"%{_escape_like(query)}%"
         pastes = session.scalars(
             select(Paste).where(
                 or_(
                     Paste.title.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
                     Paste.content.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
                 ),
-                *_active_paste_conditions(),
-            ).order_by(Paste.created_at.desc()).limit(50)
+                *public_search_conditions(),
+            ).order_by(Paste.created_at.desc()).limit(PUBLIC_SEARCH_RESULT_LIMIT)
         ).all()
         origin = str(request.base_url).rstrip("/")
         for paste in pastes:
@@ -131,7 +142,7 @@ def search_page(
             settings,
             title="Search",
             current_user=current_user,
-            query=q,
+            query=query,
             results=results,
         ),
     )

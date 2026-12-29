@@ -6,6 +6,7 @@
         <p class="eyebrow">{{ paste.view_mode|capitalize }}</p>
         <h1>{{ paste.title or paste.slug }}</h1>
         <p class="meta-line">
+            <span data-visibility="{{ visibility_value }}" title="{{ t('visibility.' ~ visibility_value ~ '_hint') }}">{{ t("visibility." ~ visibility_value) }}</span>
             <span>{{ line_count }} lines</span>
             <span>{{ content_length }} chars</span>
             <span>{{ paste.view_count }} view{{ 's' if paste.view_count != 1 }}</span>
@@ -29,12 +30,12 @@
         {% endif %}
     </div>
     <div class="view-actions">
-        <a class="button secondary" href="/raw/{{ paste.slug }}">Raw</a>
-        <a class="button secondary" href="/raw/{{ paste.slug }}/pdf">PDF</a>
+        <a class="button secondary" href="{{ raw_url }}">Raw</a>
+        <a class="button secondary" href="{{ pdf_url }}">PDF</a>
         <a class="button secondary" href="/search">Search</a>
         {% if can_edit %}
         <a class="button secondary" href="{{ changes_url }}">Changes</a>
-        <a class="button secondary" href="/edit/{{ paste.slug }}">Edit</a>
+        <a class="button secondary" href="{{ edit_url }}">Edit</a>
         {% endif %}
         <a class="button secondary" href="/">New paste</a>
     </div>

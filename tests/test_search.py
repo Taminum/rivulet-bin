@@ -53,7 +53,7 @@ def test_time_expired_paste_hidden_from_search(client):
 
 def test_active_paste_visible_in_search(client):
     marker = "active-search-marker-4b8d"
-    response = publish_paste(client, content=marker, title="Active paste")
+    response = publish_paste(client, content=marker, title="Active paste", visibility="public")
     slug = slug_from_success_redirect(response)
 
     search = client.get("/search", params={"q": marker})

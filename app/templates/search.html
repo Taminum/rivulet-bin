@@ -10,9 +10,10 @@
 <section class="surface surface-narrow">
     <h1>{{ t("search.title") }}</h1>
     <form action="/search" method="get" class="search-form">
-        <input type="text" name="q" value="{{ query }}" placeholder="{{ t('search.placeholder') }}" autofocus>
+        <input type="text" name="q" value="{{ query }}" placeholder="{{ t('search.placeholder') }}" maxlength="200" autofocus>
         <button type="submit" class="button primary">{{ t("search.button") }}</button>
     </form>
+    <p class="mini-note">{{ t("search.public_only") }}</p>
 
     {% if query %}
     <p class="meta-line">{{ results|length }} {{ t("search.result_count") }}</p>

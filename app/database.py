@@ -88,12 +88,21 @@ def _ensure_runtime_schema() -> None:
         if "expire_after_views" not in paste_columns:
             connection.execute(text("ALTER TABLE pastes ADD COLUMN expire_after_views INTEGER"))
         if "is_encrypted" not in paste_columns:
-            connection.execute(text("ALTER TABLE pastes ADD COLUMN is_encrypted BOOLEAN DEFAULT 0"))
-        connection.execute(text("UPDATE pastes SET is_encrypted = 0 WHERE is_encrypted IS NULL"))
+            connection.execute(text("ALTER TABLE pastes ADD COLUMN is_encrypted BOOLEAN DEFAULT FALSE"))
+        connection.execute(text("UPDATE pastes SET is_encrypted = FALSE WHERE is_encrypted IS NULL"))
+        if "visibility" not in paste_columns:
+            connection.execute(text("ALTER TABLE pastes ADD COLUMN visibility VARCHAR(16) DEFAULT 'unlisted'"))
+        connection.execute(
+            text(
+                "UPDATE pastes SET visibility = 'unlisted' "
+                "WHERE visibility IS NULL OR visibility NOT IN ('unlisted', 'public', 'private')"
+            )
+        )
         connection.execute(text("UPDATE pastes SET tags_json = '[]' WHERE tags_json IS NULL"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_pastes_owner_id ON pastes (owner_id)"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_pastes_creator_id ON pastes (creator_id)"))
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_pastes_last_editor_id ON pastes (last_editor_id)"))
+        connection.execute(text("CREATE INDEX IF NOT EXISTS ix_pastes_visibility ON pastes (visibility)"))
         connection.execute(
             text(
                 "UPDATE pastes "

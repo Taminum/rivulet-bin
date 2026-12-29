@@ -18,6 +18,20 @@ from app.auth import (
     create_session_token,
     read_session_token,
 )
+from app.access import (
+    DEFAULT_VISIBILITY,
+    active_paste_conditions,
+    can_delete_paste,
+    can_read_paste,
+    has_edit_access,
+    has_valid_edit_key,
+    is_collaborator,
+    is_owner,
+    is_paste_expired,
+    is_privileged_reader,
+    normalize_visibility,
+    paste_visibility,
+)
 from app.config import HOST_HEADER_RE, Settings, get_settings
 from app.i18n import (
     SUPPORTED_LANGUAGES,
@@ -33,6 +47,7 @@ from app.i18n import (
     syntax_options as translated_syntax_options,
     theme_options as translated_theme_options,
     translate,
+    visibility_options as translated_visibility_options,
 )
 from app.models import (
     Bookmark,
@@ -200,6 +215,10 @@ MAX_TAGS = 8
 
 MAX_TAG_LENGTH = 32
 
+PUBLIC_SEARCH_QUERY_MAX_LENGTH = 200
+
+PUBLIC_SEARCH_RESULT_LIMIT = 50
+
 BOOKMARK_URL_LIMIT = 2048
 
 PROFILE_IMPORT_LIMIT = 25_000_000
@@ -322,6 +341,7 @@ def _base_context(request: Request, settings: Settings, current_user: User | Non
         "syntax_options": translated_syntax_options(language),
         "mode_options": translated_mode_options(language),
         "expire_options": translated_expire_options(language),
+        "visibility_options": translated_visibility_options(language),
         "client_texts": client_messages(language),
         "csrf_token": csrf_token,
         "t": t,
@@ -485,14 +505,22 @@ def _sync_wiki_links(session: Session, paste: Paste, content: str) -> None:
         if slug != paste.slug:
             session.add(PasteLink(source_paste_id=paste.id, target_slug=slug))
 
-def _apply_wiki_links(html: str, session: Session) -> Markup:
+def _apply_wiki_links(
+    html: str,
+    session: Session,
+    current_user: User | None = None,
+    key: str | None = None,
+) -> Markup:
     slugs = {match.group(1) for match in WIKI_LINK_RE.finditer(html)}
     if not slugs:
         return Markup(html)
 
-    existing = set(
-        session.scalars(select(Paste.slug).where(Paste.slug.in_(slugs))).all()
-    )
+    candidates = session.scalars(
+        select(Paste).where(Paste.slug.in_(slugs), *active_paste_conditions())
+    ).all()
+    existing = {
+        paste.slug for paste in candidates if can_read_paste(paste, current_user, key)
+    }
 
     def _replace(match: re.Match) -> str:
         slug = match.group(1)
@@ -523,15 +551,21 @@ def _apply_task_lists(html: str, editable: bool) -> Markup:
 
     return Markup(TASK_LI_RE.sub(_replace, html))
 
-def _paste_backlinks(session: Session, paste: Paste) -> list[Paste]:
-    return list(
-        session.scalars(
-            select(Paste)
-            .join(PasteLink, PasteLink.source_paste_id == Paste.id)
-            .where(PasteLink.target_slug == paste.slug)
-            .order_by(Paste.updated_at.desc())
-        ).all()
-    )
+def _paste_backlinks(
+    session: Session,
+    paste: Paste,
+    current_user: User | None = None,
+    key: str | None = None,
+) -> list[Paste]:
+    candidates = session.scalars(
+        select(Paste)
+        .join(PasteLink, PasteLink.source_paste_id == Paste.id)
+        .where(PasteLink.target_slug == paste.slug, *active_paste_conditions())
+        .order_by(Paste.updated_at.desc())
+    ).all()
+    return [
+        source for source in candidates if can_read_paste(source, current_user, key)
+    ]
 
 MAX_STICKER_LENGTH = 280
 MAX_STICKERS_PER_PASTE = 20
@@ -849,7 +883,7 @@ def _render_account_page(
     owned_pastes = session.scalars(
         select(Paste)
         .options(joinedload(Paste.creator), joinedload(Paste.last_editor))
-        .where(Paste.owner_id == current_user.id)
+        .where(Paste.owner_id == current_user.id, *active_paste_conditions())
         .order_by(Paste.updated_at.desc(), Paste.created_at.desc())
     ).all()
 
@@ -878,7 +912,9 @@ def _render_account_page(
     shared_pastes = [
         membership.paste
         for membership in shared_memberships
-        if membership.paste is not None and membership.paste.owner_id != current_user.id
+        if membership.paste is not None
+        and membership.paste.owner_id != current_user.id
+        and not is_paste_expired(membership.paste)
     ]
 
     owned_items = _profile_items(request, owned_pastes, current_user, shared=False, language=language, settings=settings)
@@ -1172,6 +1208,8 @@ def _export_paste_data(paste: Paste) -> dict[str, object]:
         "syntax": paste.syntax,
         "view_mode": paste.view_mode,
         "is_url": paste.is_url,
+        "is_encrypted": bool(paste.is_encrypted),
+        "visibility": paste_visibility(paste),
         "tags": _paste_tags(paste),
         "creator_username": paste.creator.username if paste.creator else None,
         "last_editor_username": paste.last_editor.username if paste.last_editor else None,
@@ -1203,7 +1241,7 @@ def _build_profile_export_payload(session: Session, current_user: User, section:
     owned_pastes = session.scalars(
         select(Paste)
         .options(joinedload(Paste.creator), joinedload(Paste.last_editor), selectinload(Paste.revisions).joinedload(PasteRevision.editor))
-        .where(Paste.owner_id == current_user.id)
+        .where(Paste.owner_id == current_user.id, *active_paste_conditions())
         .order_by(Paste.updated_at.desc(), Paste.created_at.desc())
     ).all()
     shared_memberships = session.scalars(
@@ -1219,7 +1257,9 @@ def _build_profile_export_payload(session: Session, current_user: User, section:
     shared_pastes = [
         membership.paste
         for membership in shared_memberships
-        if membership.paste is not None and membership.paste.owner_id != current_user.id
+        if membership.paste is not None
+        and membership.paste.owner_id != current_user.id
+        and not is_paste_expired(membership.paste)
     ]
     bookmarks = session.scalars(
         select(Bookmark)
@@ -1337,6 +1377,7 @@ def _import_paste_items(
 
         created_at = _parse_archive_datetime(raw_item.get("created_at")) or datetime.now(timezone.utc)
         updated_at = _parse_archive_datetime(raw_item.get("updated_at")) or created_at
+        is_encrypted = bool(raw_item.get("is_encrypted"))
         paste = Paste(
             slug=slug,
             title=(str(raw_item.get("title") or "").strip()[:120] or None),
@@ -1345,6 +1386,8 @@ def _import_paste_items(
             syntax=syntax,
             view_mode=view_mode,
             is_url=bool(raw_item.get("is_url")) or view_mode == "link",
+            is_encrypted=is_encrypted,
+            visibility=normalize_visibility(raw_item.get("visibility")),
             edit_key=generate_edit_key(),
             owner_id=None if shared else current_user.id,
             creator_id=current_user.id,
@@ -1537,7 +1580,7 @@ def _profile_items(
                 "share_edit_url": share_edit_url,
                 "changes_url": request.url_for("revisions_page", slug=paste.slug).path,
                 "preview_kind": _profile_preview_kind(paste, resolved_syntax),
-                "preview_text": _profile_preview_text(paste),
+                "preview_text": _profile_preview_text(paste, language),
                 "preview_html": _profile_preview_html(paste, resolved_syntax),
                 "preview_label": _profile_preview_label(paste, resolved_syntax, language),
                 "display_syntax": _profile_syntax_label(paste, resolved_syntax, language),
@@ -1549,7 +1592,7 @@ def _profile_items(
                 "search_text": _search_blob(
                     paste.title,
                     paste.slug,
-                    paste.content[:2000],
+                    "" if paste.is_encrypted else paste.content[:2000],
                     " ".join(_paste_tags(paste)),
                     paste.creator.username if paste.creator else "",
                     paste.last_editor.username if paste.last_editor else "",
@@ -1647,7 +1690,10 @@ def _profile_preview_kind(paste: Paste, resolved_syntax: str) -> str:
         return "text"
     return "code"
 
-def _profile_preview_text(paste: Paste) -> str:
+def _profile_preview_text(paste: Paste, language: str = "en") -> str:
+    if paste.is_encrypted:
+        return translate(language, "account.encrypted_preview")
+
     content = paste.content.replace("\r\n", "\n").strip()
     if not content:
         return "No content"
@@ -1658,7 +1704,7 @@ def _profile_preview_text(paste: Paste) -> str:
     return _excerpt_text(content)
 
 def _profile_preview_html(paste: Paste, resolved_syntax: str) -> Markup | None:
-    if paste.is_url or paste.view_mode in {"link", "markdown"}:
+    if paste.is_encrypted or paste.is_url or paste.view_mode in {"link", "markdown"}:
         return None
 
     content = paste.content.replace("\r\n", "\n").strip()
@@ -1668,6 +1714,8 @@ def _profile_preview_html(paste: Paste, resolved_syntax: str) -> Markup | None:
     return render_preview_html(_excerpt_text(content, max_lines=6, max_chars=280), resolved_syntax)
 
 def _profile_preview_label(paste: Paste, resolved_syntax: str, language: str = "en") -> str:
+    if paste.is_encrypted:
+        return translate(language, "account.encrypted_preview")
     if paste.is_url or paste.view_mode == "link":
         return translate(language, "account.shortened_link")
     return _profile_syntax_label(paste, resolved_syntax, language)
@@ -2261,20 +2309,16 @@ def _get_note_or_404(session: Session, note_id: int, current_user: User) -> Note
     return note
 
 def _is_owned_by_user(paste: Paste, user: User | None) -> bool:
-    return user is not None and paste.owner_id == user.id
+    return is_owner(paste, user)
 
 def _is_collaborator_for_user(paste: Paste, user: User | None) -> bool:
-    if user is None:
-        return False
-    return any(collaborator.user_id == user.id for collaborator in paste.collaborators)
+    return is_collaborator(paste, user)
 
 def _can_user_edit_paste(paste: Paste, user: User | None) -> bool:
-    return _is_owned_by_user(paste, user) or _is_collaborator_for_user(paste, user)
+    return is_owner(paste, user) or is_collaborator(paste, user)
 
 def _can_user_delete_paste(paste: Paste, user: User | None) -> bool:
-    if _is_owned_by_user(paste, user):
-        return True
-    return paste.owner_id is None and _is_collaborator_for_user(paste, user)
+    return can_delete_paste(paste, user)
 
 def _changes_url(request: Request, paste: Paste, current_user: User | None, key: str | None = None) -> str:
     url = request.url_for("revisions_page", slug=paste.slug).path
@@ -2316,6 +2360,7 @@ def _history_items(
     request: Request,
     session: Session,
     current_slug: str | None = None,
+    current_user: User | None = None,
     settings: Settings | None = None,
 ) -> list[dict[str, object]]:
     entries = _read_history_cookie(request)
@@ -2323,13 +2368,17 @@ def _history_items(
     if not slugs:
         return []
 
-    pastes = session.scalars(select(Paste).where(Paste.slug.in_(slugs))).all()
+    pastes = session.scalars(
+        select(Paste).where(Paste.slug.in_(slugs), *active_paste_conditions())
+    ).all()
     paste_map = {paste.slug: paste for paste in pastes}
     items: list[dict[str, object]] = []
 
     for entry in entries:
         paste = paste_map.get(entry["slug"])
         if paste is None:
+            continue
+        if not can_read_paste(paste, current_user, entry["key"]):
             continue
 
         edit_path = request.url_for("edit_paste_form", slug=paste.slug).path
@@ -2460,35 +2509,83 @@ def _resolve_expiry(value: str) -> tuple[datetime | None, int | None]:
     return None, None
 
 def _is_paste_expired(paste: Paste) -> bool:
-    if paste.expire_at is not None:
-        expire_at = paste.expire_at
-        if expire_at.tzinfo is None:
-            expire_at = expire_at.replace(tzinfo=timezone.utc)
-        if datetime.now(timezone.utc) >= expire_at:
-            return True
-    if paste.expire_after_views is not None and paste.view_count >= paste.expire_after_views:
-        return True
-    return False
+    return is_paste_expired(paste)
 
 def _active_paste_conditions(now: datetime | None = None) -> tuple:
-    reference = now or datetime.now(timezone.utc)
-    return (
-        or_(Paste.expire_at.is_(None), Paste.expire_at > reference),
-        or_(
-            Paste.expire_after_views.is_(None),
-            Paste.view_count < Paste.expire_after_views,
-        ),
-    )
+    return active_paste_conditions(now)
+
+def _delete_paste_with_links(session: Session, paste: Paste, *, commit: bool = True) -> None:
+    slug = paste.slug
+    session.delete(paste)
+    session.flush()
+    session.query(PasteLink).filter(PasteLink.target_slug == slug).delete(synchronize_session=False)
+    if commit:
+        session.commit()
 
 def _purge_expired_pastes(session: Session) -> int:
     expired = session.scalars(
-        select(Paste).where(not_(and_(*_active_paste_conditions())))
+        select(Paste).where(not_(and_(*active_paste_conditions())))
     ).all()
+    if not expired:
+        return 0
+    slugs = [paste.slug for paste in expired]
     for paste in expired:
         session.delete(paste)
-    if expired:
-        session.commit()
+    session.flush()
+    session.query(PasteLink).filter(PasteLink.target_slug.in_(slugs)).delete(synchronize_session=False)
+    session.commit()
     return len(expired)
+
+def _expired_details(paste: Paste) -> tuple[str, datetime | None]:
+    reason = "views" if paste.expire_after_views is not None else "time"
+    return reason, paste.expire_at
+
+def _expired_paste_response(
+    request: Request,
+    session: Session,
+    settings: Settings,
+    paste: Paste,
+    current_user: User | None,
+    *,
+    status_code: int = status.HTTP_410_GONE,
+) -> HTMLResponse:
+    reason, expired_at = _expired_details(paste)
+    show_expired_at = expired_at if is_privileged_reader(paste, current_user) else None
+    _delete_paste_with_links(session, paste)
+    language = _resolve_language(request, current_user)
+    return templates.TemplateResponse(
+        request=request,
+        name="expired.html",
+        status_code=status_code,
+        context=_base_context(
+            request,
+            settings,
+            title=translate(language, "expired.title"),
+            current_user=current_user,
+            reason=reason,
+            expired_at=show_expired_at,
+        ),
+    )
+
+def _no_access_response(
+    request: Request,
+    settings: Settings,
+    current_user: User | None,
+    *,
+    status_code: int = status.HTTP_403_FORBIDDEN,
+) -> HTMLResponse:
+    language = _resolve_language(request, current_user)
+    return templates.TemplateResponse(
+        request=request,
+        name="no_access.html",
+        status_code=status_code,
+        context=_base_context(
+            request,
+            settings,
+            title=translate(language, "access.private_title"),
+            current_user=current_user,
+        ),
+    )
 
 def _expiry_status_text(paste: Paste, language: str) -> str | None:
     if paste.expire_after_views is not None:
@@ -2512,14 +2609,10 @@ def _get_revision_or_404(session: Session, paste_id: int, revision_number: int) 
     return revision
 
 def _edit_key_matches(paste: Paste, key: str | None) -> bool:
-    if not key or not paste.edit_key:
-        return False
-    return hmac.compare_digest(key, paste.edit_key)
+    return has_valid_edit_key(paste, key)
 
 def _assert_can_edit_paste(paste: Paste, key: str | None, current_user: User | None) -> None:
-    if _edit_key_matches(paste, key):
-        return
-    if _can_user_edit_paste(paste, current_user):
+    if has_edit_access(paste, current_user, key):
         return
     raise HTTPException(status_code=403, detail="Wrong edit key")
 
@@ -2529,7 +2622,7 @@ def _maybe_attach_collaborator(
     current_user: User | None,
     key: str | None,
 ) -> bool:
-    if current_user is None or not _edit_key_matches(paste, key):
+    if current_user is None or not has_valid_edit_key(paste, key):
         return False
     if _is_owned_by_user(paste, current_user) or _is_collaborator_for_user(paste, current_user):
         return False
@@ -2541,9 +2634,12 @@ def _maybe_attach_collaborator(
 
 def _delete_user_account(session: Session, user: User) -> None:
     owned_pastes = session.scalars(select(Paste).where(Paste.owner_id == user.id)).all()
+    owned_slugs = [paste.slug for paste in owned_pastes]
     for paste in owned_pastes:
         session.delete(paste)
     session.flush()
+    if owned_slugs:
+        session.execute(delete(PasteLink).where(PasteLink.target_slug.in_(owned_slugs)))
     session.execute(update(Paste).where(Paste.creator_id == user.id).values(creator_id=None))
     session.execute(update(Paste).where(Paste.last_editor_id == user.id).values(last_editor_id=None))
     session.execute(update(PasteRevision).where(PasteRevision.editor_id == user.id).values(editor_id=None))
@@ -2587,6 +2683,7 @@ def _home_with_error(
     validation_issue: ValidationIssue | None = None,
     requested_syntax: str | None = None,
     expires: str = "never",
+    visibility: str = DEFAULT_VISIBILITY,
     status_code: int = status.HTTP_400_BAD_REQUEST,
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
@@ -2607,10 +2704,16 @@ def _home_with_error(
                 "syntax": syntax,
                 "mode": mode,
                 "expires": expires,
+                "visibility": normalize_visibility(visibility),
             },
             error=error,
             validation_error=_serialize_validation_issue(validation_issue),
-            history_items=_history_items(request, session, settings=settings),
+            history_items=_history_items(
+                request,
+                session,
+                current_user=current_user,
+                settings=settings,
+            ),
         ),
         status_code=status_code,
     )
@@ -2630,6 +2733,7 @@ def _edit_with_error(
     mode: str,
     validation_issue: ValidationIssue | None = None,
     requested_syntax: str | None = None,
+    visibility: str | None = None,
     status_code: int = status.HTTP_400_BAD_REQUEST,
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
@@ -2653,10 +2757,20 @@ def _edit_with_error(
                 "custom_slug": custom_slug,
                 "syntax": syntax,
                 "mode": mode,
+                "visibility": normalize_visibility(
+                    visibility,
+                    fallback=paste_visibility(paste),
+                ),
             },
             error=error,
             validation_error=_serialize_validation_issue(validation_issue),
-            history_items=_history_items(request, session, current_slug=paste.slug, settings=settings),
+            history_items=_history_items(
+                request,
+                session,
+                current_slug=paste.slug,
+                current_user=current_user,
+                settings=settings,
+            ),
         ),
         status_code=status_code,
     )
