@@ -10,7 +10,12 @@ import re
 import secrets
 import socket
 import ssl
+import threading
 import time
+from concurrent.futures import (
+    ThreadPoolExecutor,
+    TimeoutError as FutureTimeoutError,
+)
 
 from app.auth import (
     AUTH_COOKIE_NAME,
@@ -74,6 +79,7 @@ from app.rendering import (
     render_preview_html,
     validate_slug,
 )
+from app.urls import normalize_external_url
 from app.validation import (
     ValidationIssue,
     detect_syntax,
@@ -505,6 +511,10 @@ def _sync_wiki_links(session: Session, paste: Paste, content: str) -> None:
         if slug != paste.slug:
             session.add(PasteLink(source_paste_id=paste.id, target_slug=slug))
 
+_HTML_TAG_SPLIT_RE = re.compile(r"(<[^>]*>)")
+_HTML_TAG_NAME_RE = re.compile(r"<\s*(/?)\s*([a-zA-Z0-9]+)")
+_WIKI_CODE_TAGS = {"code", "pre"}
+
 def _apply_wiki_links(
     html: str,
     session: Session,
@@ -524,12 +534,28 @@ def _apply_wiki_links(
 
     def _replace(match: re.Match) -> str:
         slug = match.group(1)
-        label = match.group(2) or slug
+        label = (match.group(2) or slug).replace("<", "&lt;").replace(">", "&gt;")
         if slug in existing:
             return f'<a class="wiki-link" href="/{slug}">{label}</a>'
         return f'<span class="wiki-link-broken" title="Paste not found">{label}</span>'
 
-    return Markup(WIKI_LINK_RE.sub(_replace, html))
+    parts: list[str] = []
+    code_depth = 0
+    for part in _HTML_TAG_SPLIT_RE.split(html):
+        if not part:
+            continue
+        if part.startswith("<") and part.endswith(">"):
+            tag_match = _HTML_TAG_NAME_RE.match(part)
+            if tag_match:
+                closing, tag_name = tag_match.group(1), tag_match.group(2).lower()
+                if tag_name in _WIKI_CODE_TAGS:
+                    code_depth = max(0, code_depth + (-1 if closing else 1))
+            parts.append(part)
+        elif code_depth == 0:
+            parts.append(WIKI_LINK_RE.sub(_replace, part))
+        else:
+            parts.append(part)
+    return Markup("".join(parts))
 
 TASK_LI_RE = re.compile(r"<li>(<p>)?\[([ xX])\](?:\s+|(?=<))")
 
@@ -1371,13 +1397,26 @@ def _import_paste_items(
         syntax = str(raw_item.get("syntax") or "auto").strip().lower()
         if syntax not in VALID_SYNTAX_VALUES:
             syntax = "auto"
-        view_mode = str(raw_item.get("view_mode") or "code").strip().lower()
-        if view_mode not in VALID_MODE_VALUES:
-            view_mode = "link" if raw_item.get("is_url") else "code"
+        requested_view_mode = str(raw_item.get("view_mode") or "code").strip().lower()
+        if requested_view_mode not in VALID_MODE_VALUES:
+            requested_view_mode = "link" if raw_item.get("is_url") is True else "code"
 
         created_at = _parse_archive_datetime(raw_item.get("created_at")) or datetime.now(timezone.utc)
         updated_at = _parse_archive_datetime(raw_item.get("updated_at")) or created_at
         is_encrypted = bool(raw_item.get("is_encrypted"))
+        is_url = False
+        if is_encrypted:
+            view_mode = "code"
+            syntax = "text"
+        elif requested_view_mode == "link" or raw_item.get("is_url") is True:
+            normalized_url = normalize_external_url(content)
+            if normalized_url is None:
+                continue
+            content = normalized_url
+            view_mode = "link"
+            is_url = True
+        else:
+            view_mode = requested_view_mode
         paste = Paste(
             slug=slug,
             title=(str(raw_item.get("title") or "").strip()[:120] or None),
@@ -1385,7 +1424,7 @@ def _import_paste_items(
             content=content,
             syntax=syntax,
             view_mode=view_mode,
-            is_url=bool(raw_item.get("is_url")) or view_mode == "link",
+            is_url=is_url,
             is_encrypted=is_encrypted,
             visibility=normalize_visibility(raw_item.get("visibility")),
             edit_key=generate_edit_key(),
@@ -1581,6 +1620,7 @@ def _profile_items(
                 "changes_url": request.url_for("revisions_page", slug=paste.slug).path,
                 "preview_kind": _profile_preview_kind(paste, resolved_syntax),
                 "preview_text": _profile_preview_text(paste, language),
+                "preview_url": _profile_preview_url(paste),
                 "preview_html": _profile_preview_html(paste, resolved_syntax),
                 "preview_label": _profile_preview_label(paste, resolved_syntax, language),
                 "display_syntax": _profile_syntax_label(paste, resolved_syntax, language),
@@ -1620,6 +1660,7 @@ def _bookmark_items(
                 "created_date": _item_created_date(bookmark.created_at),
                 "display_title": _bookmark_display_title(bookmark),
                 "display_url": _truncate_text(bookmark.url, 88),
+                "safe_url": normalize_external_url(bookmark.url),
                 "host": host,
                 "preview_text": _bookmark_preview_text(bookmark),
                 "search_text": _search_blob(
@@ -1689,6 +1730,13 @@ def _profile_preview_kind(paste: Paste, resolved_syntax: str) -> str:
     if resolved_syntax == "text":
         return "text"
     return "code"
+
+def _profile_preview_url(paste: Paste) -> str | None:
+    if paste.is_encrypted:
+        return None
+    if paste.is_url or paste.view_mode == "link":
+        return normalize_external_url(paste.content)
+    return None
 
 def _profile_preview_text(paste: Paste, language: str = "en") -> str:
     if paste.is_encrypted:
@@ -1861,7 +1909,7 @@ def _short_link_site_title(url: str, *, allow_fetch: bool = True) -> str | None:
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return None
 
-    page_title = _fetch_short_link_page_title(url, parsed) if allow_fetch else None
+    page_title = _fetch_title_in_threadpool(url, parsed) if allow_fetch else None
     if page_title:
         return page_title[:120]
 
@@ -1874,6 +1922,40 @@ _SHORT_LINK_FETCH_TIMEOUT = 3
 _SHORT_LINK_FETCH_MAX_BYTES = 65536
 _SHORT_LINK_MAX_REDIRECTS = 3
 _SHORT_LINK_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+_SHORT_LINK_ALLOWED_PORTS = {80, 443}
+_TITLE_FETCH_MAX_WORKERS = 4
+_TITLE_FETCH_SEMAPHORE = threading.BoundedSemaphore(_TITLE_FETCH_MAX_WORKERS)
+_TITLE_FETCH_EXECUTOR = ThreadPoolExecutor(
+    max_workers=_TITLE_FETCH_MAX_WORKERS,
+    thread_name_prefix="rivulet-title-fetch",
+)
+
+
+def _fetch_title_in_threadpool(url: str, parsed_url) -> str | None:
+    if not _TITLE_FETCH_SEMAPHORE.acquire(blocking=False):
+        return None
+    try:
+        future = _TITLE_FETCH_EXECUTOR.submit(_run_title_fetch, url, parsed_url)
+    except RuntimeError:
+        _TITLE_FETCH_SEMAPHORE.release()
+        return None
+    try:
+        return future.result(timeout=_SHORT_LINK_FETCH_TIMEOUT + 0.5)
+    except FutureTimeoutError:
+        if future.cancel():
+            _TITLE_FETCH_SEMAPHORE.release()
+        return None
+    except Exception:
+        return None
+
+
+def _run_title_fetch(url: str, parsed_url) -> str | None:
+    try:
+        return _fetch_short_link_page_title(url, parsed_url)
+    except Exception:
+        return None
+    finally:
+        _TITLE_FETCH_SEMAPHORE.release()
 _BLOCKED_IPV4_NETWORKS = tuple(
     ipaddress.ip_network(cidr)
     for cidr in (
@@ -1998,7 +2080,18 @@ def _fetch_short_link_page_title(url: str, parsed_url) -> str | None:
             if content_type not in {"text/html", "application/xhtml+xml"}:
                 return None
             charset = response.headers.get_content_charset() or "utf-8"
-            raw_body = response.read(_SHORT_LINK_FETCH_MAX_BYTES)
+            raw_body = bytearray()
+            sock = getattr(connection, "sock", None)
+            while len(raw_body) < _SHORT_LINK_FETCH_MAX_BYTES:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                if sock is not None:
+                    sock.settimeout(remaining)
+                chunk = response.read1(min(8192, _SHORT_LINK_FETCH_MAX_BYTES - len(raw_body)))
+                if not chunk:
+                    break
+                raw_body.extend(chunk)
             try:
                 snippet = raw_body.decode(charset, errors="ignore")
             except LookupError:
@@ -2013,12 +2106,18 @@ def _fetch_short_link_page_title(url: str, parsed_url) -> str | None:
     return None
 
 def _resolve_short_link_target(parsed_url):
+    if parsed_url.username is not None or parsed_url.password is not None:
+        return None
     hostname = parsed_url.hostname
     if not hostname:
         return None
     try:
-        port = parsed_url.port or (443 if parsed_url.scheme == "https" else 80)
+        explicit_port = parsed_url.port
     except ValueError:
+        return None
+    default_port = 443 if parsed_url.scheme == "https" else 80
+    port = explicit_port or default_port
+    if port not in _SHORT_LINK_ALLOWED_PORTS:
         return None
     try:
         resolved = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
@@ -2171,17 +2270,7 @@ def _coerce_identifier(value: object) -> int | None:
     return coerced if coerced > 0 else None
 
 def _normalize_url_scheme(value: str) -> str | None:
-    cleaned = value.strip()
-    if not cleaned or any(symbol.isspace() for symbol in cleaned):
-        return None
-
-    if not re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", cleaned):
-        cleaned = f"https://{cleaned}"
-
-    parsed = urlparse(cleaned)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return None
-    return parsed.geturl()
+    return normalize_external_url(value)
 
 def _search_blob(*parts: object) -> str:
     values = []

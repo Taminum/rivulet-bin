@@ -121,6 +121,7 @@ Limits use the client IP resolved through the trusted proxy configuration:
 | Publish | `publish:{ip}` | 10 / 60 s |
 | Edit save | `edit:{ip}` | 20 / 60 s |
 | External title fetch | `title-fetch:{ip}` | 10 / 60 s (over limit skips fetch, publish still succeeds) |
+| Markdown preview | `preview:{ip}` | 120 / 60 s (over limit falls back to plain text) |
 | Search | `search:{ip}` | 30 / 60 s |
 | PDF export | `pdf:{ip}` | 10 / 60 s |
 | Profile import | `import:{user_id}` | 5 / 300 s |
@@ -132,3 +133,36 @@ attempts for an unknown username still run one PBKDF2 verification against a
 dummy hash so missing accounts do not have a different cost from wrong
 passwords. Registration still reports that a username is already taken because
 usernames are the only account identifier in this self-hosted app.
+
+## URL validation, Markdown sanitization and CSP
+
+- External links (short links, bookmarks, profile import and paste links) are
+  validated by `app/urls.py`: only `http`/`https` URLs are accepted, schemes
+  such as `javascript:`, `data:` or `file:` are rejected with an explicit
+  error, and userinfo, backslashes, control characters and invalid hosts/ports
+  are refused. Bookmarks and short links without a scheme get `https://`
+  prepended. Legacy rows with unsafe schemes are never redirected or rendered
+  as active links; the owner sees a warning and can fix them in the editor.
+- Server-side Markdown is rendered with Python-Markdown and sanitized with
+  bleach (tag/attribute/protocol allow-lists). Wiki links are expanded only in
+  HTML text nodes outside `<code>`/`<pre>` with escaped labels. The same safe
+  renderer is used for paste views, note previews and revision snapshots/compares.
+- The editor live preview (`POST /preview`, CSRF-protected) uses the same
+  server sanitizer instead of inserting client-side `marked.parse` output into
+  `innerHTML`; on failure the client falls back to `textContent`.
+- CSP uses `script-src 'self'` without `'unsafe-inline'`; theme bootstrap and
+  service-worker registration live in external files (`theme-init.js`, `app.js`).
+  Inline styles remain allowed because Pygments theme blocks and CodeMirror
+  need them; `object-src 'none'`, `base-uri 'self'` and `form-action 'self'`
+  are also set.
+
+## Short-link title fetch
+
+- `ENABLE_TITLE_FETCH=0` disables outbound title requests entirely. Fetching is
+  performed in a bounded thread pool (4 concurrent slots, per-IP limit above,
+  total 3 s deadline, 64 KiB body cap, max 3 redirects, HTML content types
+  only, ports 80/443 only). Each hop is resolved once, every resolved address
+  must be public (private/loopback/link-local/CGNAT/Tailscale/multicast/reserved/
+  IPv4-mapped/NAT64/6to4/Teredo blocked), and the connection is pinned to the
+  validated IP with TLS SNI verification. Any failure or timeout falls back to
+  the host name and never fails publication.

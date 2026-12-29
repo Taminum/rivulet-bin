@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ current_language }}">
+<html lang="{{ current_language }}" data-default-theme="{{ default_theme_preference }}" data-ui='{{ client_texts | tojson }}'>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,17 +8,7 @@
     <link rel="icon" type="image/svg+xml" href="/static/brand-owl.svg">
     <link rel="manifest" href="/static/manifest.json">
     <meta name="theme-color" content="#08090a">
-    <script>
-        (function () {
-            const serverDefault = {{ default_theme_preference | tojson }};
-            const stored = localStorage.getItem("colorTheme") || serverDefault || "dark";
-            const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-            const resolved = stored === "auto" ? (prefersDark ? "dark" : "light") : stored;
-            document.documentElement.dataset.theme = resolved;
-            document.documentElement.dataset.themePreference = stored;
-            window.RIVULET_UI = {{ client_texts | tojson }};
-        })();
-    </script>
+    <script src="/static/theme-init.js?v={{ asset_version }}"></script>
     <link rel="preload" href="/static/vendor/inter/inter-400-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/static/vendor/inter/inter-500-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="/static/vendor/inter/inter.css?v={{ asset_version }}">
@@ -79,12 +69,6 @@
     <script src="/static/vendor/codemirror/mode/xml/xml.min.js?v={{ asset_version }}" defer></script>
     <script src="/static/vendor/codemirror/mode/css/css.min.js?v={{ asset_version }}" defer></script>
     <script src="/static/vendor/codemirror/mode/shell/shell.min.js?v={{ asset_version }}" defer></script>
-    <script src="/static/vendor/marked/marked.min.js?v={{ asset_version }}" defer></script>
     <script src="/static/app.js?v={{ asset_version }}" defer></script>
-    <script>
-        if ("serviceWorker" in navigator) {
-            navigator.serviceWorker.register("/static/sw.js");
-        }
-    </script>
 </body>
 </html>

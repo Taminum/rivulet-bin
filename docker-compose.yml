@@ -19,6 +19,7 @@ services:
       SECRET_SALT: ${SECRET_SALT:?Set SECRET_SALT in .env to a random value (see README)}
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       ENABLE_API_DOCS: ${ENABLE_API_DOCS:-0}
+      ENABLE_TITLE_FETCH: ${ENABLE_TITLE_FETCH:-1}
     ports:
       - "15212:15212"
     depends_on:

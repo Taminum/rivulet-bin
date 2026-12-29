@@ -1,3 +1,7 @@
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/static/sw.js");
+}
+
 const forms = document.querySelectorAll("[data-paste-form]");
 const UI_MESSAGES = window.RIVULET_UI || {};
 const THEME_KEY = "colorTheme";
@@ -450,7 +454,13 @@ function populateNotePreviewDialog(button) {
     updatedNode.textContent = updated ? `Updated ${updated}` : "";
   }
   if (contentNode instanceof HTMLElement) {
-    contentNode.innerHTML = payload instanceof HTMLElement ? payload.innerHTML : "<p>No content</p>";
+    if (payload instanceof HTMLElement) {
+      contentNode.replaceChildren(...payload.cloneNode(true).childNodes);
+    } else {
+      const empty = document.createElement("p");
+      empty.textContent = "No content";
+      contentNode.replaceChildren(empty);
+    }
     contentNode.dataset.noteId = button.getAttribute("data-note-id") || "";
   }
 }
@@ -1361,13 +1371,6 @@ for (const button of document.querySelectorAll("[data-note-insert]")) {
   });
 }
 
-function renderMarkdownPreview(text) {
-  if (typeof window.marked === "undefined") return text;
-  try {
-    return window.marked.parse(text || "");
-  } catch { return text; }
-}
-
 for (const form of document.querySelectorAll("[data-markdown-form]")) {
   const previewPanel = form.querySelector("[data-editor-preview]");
   const previewContent = form.querySelector("[data-preview-content]");
@@ -1377,11 +1380,37 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
   const modeField = getAssociatedField(form, "mode");
   const syntaxField = getAssociatedField(form, "syntax");
   const previewButtons = [...document.querySelectorAll("[data-preview-toggle]")];
+  const csrfField = form.querySelector('input[name="csrf_token"]');
 
   let previewTimer = null;
+  let previewRequestId = 0;
+  let previewAbort = null;
 
-  function updatePreview() {
-    previewContent.innerHTML = renderMarkdownPreview(textarea.value);
+  async function updatePreview() {
+    const content = textarea.value;
+    const requestId = ++previewRequestId;
+    if (previewAbort) previewAbort.abort();
+    previewAbort = new AbortController();
+    const body = new URLSearchParams();
+    body.set("content", content);
+    body.set("csrf_token", csrfField?.value || "");
+    try {
+      const response = await fetch("/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        body: body.toString(),
+        credentials: "same-origin",
+        signal: previewAbort.signal,
+      });
+      if (!response.ok) throw new Error("Preview request failed");
+      const html = await response.text();
+      if (requestId !== previewRequestId) return;
+      // The server sanitizes this HTML with the same bleach pipeline as paste views.
+      previewContent.innerHTML = html;
+    } catch (error) {
+      if (error?.name === "AbortError" || requestId !== previewRequestId) return;
+      previewContent.textContent = content;
+    }
   }
 
   function isMarkdownContext() {
@@ -1437,8 +1466,8 @@ if (pygmentsThemeSelect) {
 function setTaskCheckboxState(el, checked) {
   el.checked = checked;
   // Keep the `checked` attribute (not just the live property) in sync too:
-  // the note preview modal is populated via payload.innerHTML, which
-  // serializes attributes, not the live IDL property.
+  // the note preview modal clones server-rendered payload nodes, which
+  // serialize attributes, not the live IDL property.
   if (checked) {
     el.setAttribute("checked", "");
   } else {

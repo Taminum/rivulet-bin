@@ -40,6 +40,7 @@ Then open [http://localhost:15212](http://localhost:15212).
 - `FORWARDED_ALLOW_IPS` (Compose default `127.0.0.1`): comma-separated reverse proxy IPs/CIDRs trusted by Uvicorn for `X-Forwarded-Proto`/`X-Forwarded-For`. Set it to your proxy address when the proxy runs in another container; never use `*` on an untrusted network. Without it, every client behind a proxy shares one IP for rate limits and HTTPS detection.
 - `PUBLIC_BASE_URL` (optional, e.g. `https://rivulet.example.com`): public origin for generated absolute links (success page, share links, history, search) and `Secure` cookie detection. Recommended in production behind a proxy; when unset the app validates the `Host` header syntax and rejects malformed values.
 - `ENABLE_API_DOCS`: `/docs`, `/redoc` and `/openapi.json` are off when `ENVIRONMENT=production` by default; set `ENABLE_API_DOCS=1` to expose them deliberately.
+- `ENABLE_TITLE_FETCH`: set to `0` to turn off automatic `<title>` fetching for short links; publishing a link still works and falls back to the host name.
 
 Rate limits are in-memory per process, so run a single Uvicorn worker (the default in the Dockerfile and Compose). See [docs/security.md](docs/security.md) for the cookie/session policy, edit/delete/claim rights matrix, account deletion behavior and rate-limit table.
 
@@ -113,6 +114,7 @@ You can rebrand the service with environment variables:
 - `ENVIRONMENT` - set to `production` in Docker Compose; local runs default to `development`, where an unset `SECRET_SALT` falls back to an ephemeral random salt with a warning.
 - `PUBLIC_BASE_URL` - optional absolute public http(s) URL used for generated links and Secure cookies.
 - `ENABLE_API_DOCS` - `1` exposes `/docs`, `/redoc`, `/openapi.json` in production (disabled by default there).
+- `ENABLE_TITLE_FETCH` - `0` disables outbound `<title>` fetching for new short links (enabled by default; bounded, SSRF-hardened and non-blocking for publication).
 - `FORWARDED_ALLOW_IPS` - trusted reverse proxy addresses for Uvicorn's proxy-header handling (Compose default `127.0.0.1`).
 - `DATABASE_URL`
 - `MAX_CONTENT_SIZE`

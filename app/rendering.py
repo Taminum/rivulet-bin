@@ -5,7 +5,6 @@ import secrets
 from dataclasses import dataclass
 from functools import lru_cache
 from html import escape
-from urllib.parse import urlparse
 
 import bleach
 import markdown
@@ -15,6 +14,8 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name, guess_lexer
 from pygments.styles import get_all_styles
 from pygments.util import ClassNotFound
+
+from app.urls import normalize_external_url
 
 SLUG_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{3,64}$")
 SLUG_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -93,13 +94,17 @@ def generate_edit_key() -> str:
 
 
 def looks_like_url(value: str) -> bool:
-    parsed = urlparse(value.strip())
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+    cleaned = value.strip()
+    if not cleaned.lower().startswith(("http://", "https://")):
+        return False
+    return normalize_external_url(cleaned) is not None
 
 
 def decide_view_mode(content: str, requested_mode: str, syntax: str) -> tuple[bool, str]:
     if requested_mode == "link":
-        return True, "link"
+        if looks_like_url(content):
+            return True, "link"
+        return False, "code"
 
     if requested_mode == "markdown":
         return False, "markdown"
