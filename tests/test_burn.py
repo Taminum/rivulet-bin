@@ -428,6 +428,28 @@ def test_unlimited_paste_skips_confirmation_and_raw_stays_available(client):
     assert get_paste_row(slug).view_count == 1
 
 
+def test_limited_success_page_hides_title_without_edit_access(client, clients):
+    marker = "limited-success-marker-15cc"
+    title = "Limited Success Title"
+    response = publish_paste(client, content=marker, title=title, expires="burn")
+    slug = slug_from_success_redirect(response)
+    row = get_paste_row(slug)
+    assert row is not None
+    key = row.edit_key
+
+    visitor = clients()
+    denied = visitor.get(f"/success/{slug}")
+    assert denied.status_code == 403
+    assert title not in denied.text
+    assert marker not in denied.text
+    assert get_paste_row(slug).view_count == 0
+
+    allowed = visitor.get(f"/success/{slug}", params={"key": key})
+    assert allowed.status_code == 200
+    assert title in allowed.text
+    assert get_paste_row(slug).view_count == 0
+
+
 def test_no_store_headers_on_sensitive_responses_and_static_stays_cacheable(client):
     marker = "no-store-marker-14bb"
     slug = _publish(client, content=marker, visibility="public")

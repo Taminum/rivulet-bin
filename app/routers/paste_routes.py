@@ -379,6 +379,12 @@ def success_page(
         return _expired_paste_response(request, session, settings, paste, current_user)
     if not access.can_read:
         return _no_access_response(request, settings, current_user)
+    if (
+        is_view_limited(paste)
+        and not has_edit_access(paste, current_user, key)
+        and not _has_valid_reveal_grant(request, paste, settings)
+    ):
+        return _no_access_response(request, settings, current_user)
     current_language = _resolve_language(request, current_user)
     link_key = _private_link_key(paste, current_user, key)
     public_url = _append_key(

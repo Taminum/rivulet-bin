@@ -118,13 +118,16 @@ deletion from the account page is unchanged.
   (expire_after_views IS NULL OR view_count < expire_after_views)` and checks
   the affected row count. On SQLite and PostgreSQL exactly one concurrent
   reader wins a one-time paste; the rest get 410 Gone.
-- The winner receives a short-lived (180 s) signed reveal cookie
+- The winner receives a short-lived (600 s / 10 minutes) signed reveal cookie
   `rivulet_reveal_<paste_id>` (HMAC-SHA256 with `SECRET_SALT`, `HttpOnly`,
   `SameSite=Lax`, `Secure` on HTTPS). During that reading session `GET /{slug}`,
   `/raw/{slug}` and `/raw/{slug}/pdf` work without consuming another view.
   Before opening, `/raw` and `/raw/{slug}/pdf` for view-limited pastes return
   403; after the grant expires another browser gets 410/404. Unlimited pastes
   keep the direct view and raw/PDF behavior without a confirmation step.
+- The `/success/{slug}` page for a view-limited paste requires edit access
+  (`?key=`, owner or collaborator) and does not reveal the title to link
+  holders before they open the material.
 - Burned view-limited rows are kept for the grant lifetime so the winner can
   still use raw/PDF, then removed by the next lazy cleanup or purge pass.
 - Dynamic responses are sent with `Cache-Control: no-store`; the service worker

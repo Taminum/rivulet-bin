@@ -314,6 +314,31 @@ def test_concurrent_edits_record_distinct_revisions_without_loss():
             client.close()
 
 
+def test_revision_snapshot_does_not_change_current_content(client):
+    slug = "revision-snapshot-slug"
+    publish_paste(client, content="original snapshot body", custom_slug=slug)
+    row = get_paste_row(slug)
+    assert row is not None
+    key = row.edit_key
+    csrf = csrf_for(client, "/")
+    saved = client.post(
+        f"/edit/{slug}",
+        data=_edit_payload(csrf, key=key, content="current body version two", custom_slug=slug),
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303
+
+    snapshot = client.get(f"/revisions/{slug}/1", params={"key": key})
+    assert snapshot.status_code == 200
+    assert "original snapshot body" in snapshot.text
+    assert "current body version two" not in snapshot.text
+
+    with SessionLocal() as session:
+        paste = session.scalar(select(Paste).where(Paste.slug == slug))
+        assert paste is not None
+        assert paste.content == "current body version two"
+
+
 def test_toggle_records_revision(client):
     slug = "toggle-revision-slug"
     content = "- [ ] first task\n- [ ] second task"
