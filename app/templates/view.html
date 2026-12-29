@@ -3,19 +3,19 @@
 {% block content %}
 <section class="page-titlebar">
     <div>
-        <p class="eyebrow">{{ paste.view_mode|capitalize }}</p>
+        <p class="eyebrow">{{ view_mode_label }}</p>
         <h1>{{ paste.title or paste.slug }}</h1>
         <p class="meta-line">
             <span data-visibility="{{ visibility_value }}" title="{{ t('visibility.' ~ visibility_value ~ '_hint') }}">{{ t("visibility." ~ visibility_value) }}</span>
-            <span>{{ line_count }} lines</span>
-            <span>{{ content_length }} chars</span>
-            <span>{{ paste.view_count }} view{{ 's' if paste.view_count != 1 }}</span>
-            <span>Created {{ paste.created_at.strftime('%Y-%m-%d %H:%M') if paste.created_at else 'just now' }}</span>
+            <span>{{ t("common.lines_count", count=line_count) }}</span>
+            <span>{{ t("common.chars_count", count=content_length) }}</span>
+            <span>{{ t("common.views_count", count=paste.view_count) }}</span>
+            <span>{{ t("common.created_at", date=(paste.created_at.strftime('%Y-%m-%d %H:%M') if paste.created_at else t('common.just_now'))) }}</span>
             {% if paste.updated_at and paste.updated_at != paste.created_at %}
-            <span>Updated {{ paste.updated_at.strftime('%Y-%m-%d %H:%M') }}</span>
+            <span>{{ t("common.updated_at", date=paste.updated_at.strftime('%Y-%m-%d %H:%M')) }}</span>
             {% endif %}
             {% if paste.last_viewed_at %}
-            <span>Last viewed {{ paste.last_viewed_at.strftime('%Y-%m-%d %H:%M') }}</span>
+            <span>{{ t("common.last_viewed_at", date=paste.last_viewed_at.strftime('%Y-%m-%d %H:%M')) }}</span>
             {% endif %}
             {% if expiry_text %}
             <span>{{ expiry_text }}</span>
@@ -30,14 +30,14 @@
         {% endif %}
     </div>
     <div class="view-actions">
-        <a class="button secondary" href="{{ raw_url }}">Raw</a>
-        <a class="button secondary" href="{{ pdf_url }}">PDF</a>
-        <a class="button secondary" href="/search">Search</a>
+        <a class="button secondary" href="{{ raw_url }}">{{ t("common.raw") }}</a>
+        <a class="button secondary" href="{{ pdf_url }}">{{ t("common.pdf") }}</a>
+        <a class="button secondary" href="/search">{{ t("common.search") }}</a>
         {% if can_edit %}
-        <a class="button secondary" href="{{ changes_url }}">Changes</a>
-        <a class="button secondary" href="{{ edit_url }}">Edit</a>
+        <a class="button secondary" href="{{ changes_url }}">{{ t("common.changes") }}</a>
+        <a class="button secondary" href="{{ edit_url }}">{{ t("common.edit") }}</a>
         {% endif %}
-        <a class="button secondary" href="/">New paste</a>
+        <a class="button secondary" href="/">{{ t("common.new_paste") }}</a>
     </div>
 </section>
 
@@ -48,10 +48,10 @@
 <section class="surface surface-viewer">
     {% if paste.is_encrypted %}
     <div class="encrypted-block" id="encrypted-content" data-encrypted-view
-         data-missing-key-text="This paste is encrypted. Open it with the full link that includes the #key= fragment - without it the content cannot be decrypted."
-         data-bad-key-text="Decryption failed - the key in the link does not match this paste.">
+         data-missing-key-text="{{ t('encrypted.missing_key_view') }}"
+         data-bad-key-text="{{ t('encrypted.bad_key') }}">
         <pre hidden data-encrypted-payload>{{ paste.content }}</pre>
-        <p class="encrypted-status" data-encrypted-status>Decrypting...</p>
+        <p class="encrypted-status" data-encrypted-status>{{ t("encrypted.decrypting") }}</p>
         <pre class="encrypted-plain" hidden data-encrypted-plain></pre>
     </div>
     {% elif rendered_markdown %}
@@ -81,7 +81,7 @@
 
 {% if backlinks %}
 <section class="surface backlinks-panel">
-    <p class="eyebrow">Referenced by</p>
+    <p class="eyebrow">{{ t("view.backlinks_title") }}</p>
     <ul class="backlinks-list">
         {% for source in backlinks %}
         <li><a href="/{{ source.slug }}">{{ source.title or source.slug }}</a></li>

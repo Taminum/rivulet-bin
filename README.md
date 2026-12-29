@@ -10,6 +10,8 @@ Self-hosted pastebin and link shortener inspired by projects like dogbin and its
 - Render Markdown pages
 - Turn a URL into a short link
 - Edit published items with a private edit URL
+- Installable PWA shell with a privacy-safe service worker for static assets
+- English and Russian interface, per-account language preference
 - Run locally on SQLite or in Docker with Postgres
 
 ## Quick Install
@@ -168,6 +170,25 @@ Account → Settings offers versioned JSON export and import for the profile.
 - **Duplicates and conflicts:** re-importing skips items that already exist for you (same paste slug, bookmark URL, or note title and content). A slug owned by another user is imported under a fresh slug; an expired paste holding a slug is reclaimed. The account notice reports imported, skipped, duplicate and conflict counts.
 - **Expiry and views:** `expire_at` and `expire_after_views` are restored, `view_count` starts at 0, and entries whose expiry is invalid or already in the past are skipped.
 - **Encrypted pastes (zero-knowledge):** encryption/decryption happens in the browser with AES-GCM and a key carried only in the URL `#key=` fragment; the server receives ciphertext and never the key or plaintext in views, previews, exports, revisions or logs. On the edit page Save stays disabled until decryption succeeds; a missing or wrong key shows an error and never re-encrypts or overwrites the stored ciphertext. Keys kept in `sessionStorage` are scoped to one paste slug, verified against the ciphertext on the success page, and cleared when you leave the success page; the legacy global key is removed. Collaborative editing of an encrypted paste requires the full link containing `#key=`: each save replaces the stored ciphertext with the editor's re-encrypted version, there is no server-side merge, and concurrent edits overwrite each other. If the key is lost, the content cannot be recovered.
+
+## PWA, service worker and offline behavior
+
+The app ships a web manifest (`/static/manifest.json`), SVG plus PNG icons (192×192, 512×512 and a 512×512 maskable icon) and a service worker served from `/sw.js` with `Service-Worker-Allowed: /` and scope `/`.
+
+- **What is cached:** only static assets under `/static/` (styles, scripts, vendor files, icons, manifest and the static offline notice) are precached into a versioned cache `rivulet-static-<asset-version>`. The version is derived from the SHA-256 of the static directory contents, so it is stable across workers and restarts and changes only when static files change; templates use the same value for `?v=` asset URLs.
+- **Offline behavior:** static assets are served cache-first for the worker's own version; requests carrying a different `?v=` bypass the cache so a new deployment's HTML never receives the previous worker's scripts or styles. Page navigations are network-only and, when the network is unreachable, fall back to the static `/static/offline.html` notice. There is no full offline mode: creating, editing, searching, signing in and viewing pastes all require the network.
+- **What is never cached or intercepted:** POST and other non-GET requests, cross-origin requests, and every non-navigation request outside `/static/` (including `/account`, export/import, `/edit/...`, `/revisions/...`, `/open/...`, `/raw/...`, `/preview`, `/sw.js` and API routes). Private, burn-after-read and other sensitive responses carry `Cache-Control: no-store` and are never stored by the service worker. Logout and account deletion leave no private pages in the cache because none are ever cached.
+- **Upgrades and cleanup:** activation deletes old `rivulet-static-*` caches, and the page script unregisters the legacy `/static/sw.js` worker and clears legacy caches left by earlier versions. Static responses marked `no-store`, non-basic responses and range responses are not cached.
+
+## Account profile, pagination and custom URLs
+
+- The account page (`/account`) paginates saved, shared, short-link, bookmark and note lists at 24 items per page. Filtering by search query, tag, creation month, bookmark/note filters and page runs in SQL; tag counts, the calendar and content previews are computed only for the data actually shown. The "recent" block appears only on the first page without active filters. Switching pages or tags preserves the active filters, and invalid page numbers are clamped to the valid range.
+- Custom slugs cannot use reserved top-level routes: `about`, `account`, `api`, `docs`, `edit`, `healthz`, `login`, `logout`, `open`, `openapi.json`, `preview`, `publish`, `raw`, `redoc`, `register`, `revisions`, `search`, `static`, `success`, `sw.js`, `toggle`. The error message explains the allowed characters (3–64 letters, digits, underscores, hyphens) and reserved routes.
+- Legacy pastes created before these routes were reserved are never deleted or hidden: they remain readable at `/raw/{slug}` and the account page marks them with a warning linking to the raw view, editor and rename form. Renaming through the editor resolves the conflict.
+
+## Localization
+
+The interface is available in English (`en`) and Russian (`ru`), selected in Account → Settings and stored with the account preferences (or the language cookie for anonymous visitors). Both catalogs in `app/i18n.py` have the same keys, and server-rendered templates, flash/error messages, revision labels and client-side messages are translated; `tests/test_i18n.py` checks catalog parity, template key usage and client message coverage. `tests/test_pwa.py`, `tests/test_reserved_slugs.py` and `tests/test_account_profile.py` cover the PWA, slug and profile behavior.
 
 ## Manual QA
 

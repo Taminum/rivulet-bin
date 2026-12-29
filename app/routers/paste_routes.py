@@ -118,6 +118,7 @@ from app.services import (
     _sync_stickers,
     _sync_wiki_links,
     _validate_editor_options,
+    _viewer_mode_label,
     templates,
 )
 from urllib.parse import urlencode
@@ -336,7 +337,7 @@ def publish(
 
     expire_at, expire_after_views = _resolve_expiry(expires)
     owner_id = current_user.id if current_user else None
-    slug_error = "This custom URL is unavailable. Use 3-64 letters, numbers, underscores, or hyphens."
+    slug_error = translate(current_language, "error.slug_unavailable")
     custom_slug_requested = bool(normalize_slug(custom_slug))
     attempts = 1 if custom_slug_requested else WRITE_RETRY_ATTEMPTS
     paste: Paste | None = None
@@ -385,7 +386,7 @@ def publish(
         error_message = (
             slug_error
             if custom_slug_requested
-            else "Could not allocate a unique URL right now. Please try again."
+            else translate(current_language, "error.slug_allocation_failed")
         )
         return _home_with_error(
             request,
@@ -454,7 +455,7 @@ def success_page(
         context=_base_context(
             request,
             settings,
-            title="Saved",
+            title=translate(current_language, "success.title"),
             current_user=current_user,
             paste=paste,
             tags=_paste_tags(paste),
@@ -481,30 +482,31 @@ def raw_paste(
 ) -> PlainTextResponse:
     paste = _get_paste_or_404(session, slug)
     current_user = _current_user(request, session, settings)
+    raw_language = _resolve_language(request, current_user)
     now = datetime.now(timezone.utc)
     if is_time_expired(paste, now):
         _cleanup_expired_paste(session, paste, now)
-        return PlainTextResponse("Paste not found or expired", status_code=status.HTTP_404_NOT_FOUND)
+        return PlainTextResponse(translate(raw_language, "raw.not_found"), status_code=status.HTTP_404_NOT_FOUND)
     access = get_paste_access(paste, current_user, key)
     grant_valid = _has_valid_reveal_grant(request, paste, settings, now=now)
     if access.reason == "private" and not grant_valid:
-        return PlainTextResponse("Paste is private", status_code=status.HTTP_403_FORBIDDEN)
+        return PlainTextResponse(translate(raw_language, "raw.private"), status_code=status.HTTP_403_FORBIDDEN)
     if is_view_limited(paste):
         if not grant_valid:
             if access.expired:
                 _cleanup_expired_paste(session, paste, now)
-                return PlainTextResponse("Paste not found or expired", status_code=status.HTTP_404_NOT_FOUND)
+                return PlainTextResponse(translate(raw_language, "raw.not_found"), status_code=status.HTTP_404_NOT_FOUND)
             return PlainTextResponse(
-                "Open the material first to read it",
+                translate(raw_language, "raw.open_first"),
                 status_code=status.HTTP_403_FORBIDDEN,
                 headers={"X-Robots-Tag": "noindex, nofollow"},
             )
     else:
         if access.expired:
             _cleanup_expired_paste(session, paste, now)
-            return PlainTextResponse("Paste not found or expired", status_code=status.HTTP_404_NOT_FOUND)
+            return PlainTextResponse(translate(raw_language, "raw.not_found"), status_code=status.HTTP_404_NOT_FOUND)
         if not access.can_read:
-            return PlainTextResponse("Paste is private", status_code=status.HTTP_403_FORBIDDEN)
+            return PlainTextResponse(translate(raw_language, "raw.private"), status_code=status.HTTP_403_FORBIDDEN)
     return PlainTextResponse(
         paste.content,
         headers={"X-Robots-Tag": "noindex, nofollow"},
@@ -523,6 +525,7 @@ def edit_paste_form(
     _assert_can_edit_paste(paste, key, current_user)
     if is_paste_expired(paste):
         return _expired_paste_response(request, session, settings, paste, current_user)
+    current_language = _resolve_language(request, current_user)
     collaboration_joined = _maybe_attach_collaborator(session, paste, current_user, key)
     form_key = paste.edit_key if _is_owned_by_user(paste, current_user) else (key or paste.edit_key)
     unsafe_link_warning = (
@@ -536,7 +539,7 @@ def edit_paste_form(
         context=_base_context(
             request,
             settings,
-            title=f"Edit {paste.slug}",
+            title=f"{translate(current_language, 'common.edit')} {paste.slug}",
             current_user=current_user,
             paste=paste,
             key=form_key,
@@ -738,8 +741,8 @@ def edit_paste(
             visibility=requested_visibility,
         )
 
-    slug_error = "This custom URL is unavailable. Use 3-64 letters, numbers, underscores, or hyphens."
-    retry_error = "This material was changed at the same time. Please try again."
+    slug_error = translate(current_language, "error.slug_unavailable")
+    retry_error = translate(current_language, "error.edit_conflict")
     original_paste_id = paste.id
     editor_id = current_user.id if current_user else None
     saved_paste: Paste | None = None
@@ -872,6 +875,7 @@ def revisions_page(
     _assert_can_edit_paste(paste, key, current_user)
     if is_paste_expired(paste):
         return _expired_paste_response(request, session, settings, paste, current_user)
+    current_language = _resolve_language(request, current_user)
 
     revisions = session.scalars(
         select(PasteRevision)
@@ -884,6 +888,8 @@ def revisions_page(
             "revision": revision,
             "snapshot_url": _revision_snapshot_url(request, paste, revision.revision_number, current_user, key),
             "compare_url": _revision_compare_url(request, paste, revision.revision_number, current_user, key),
+            "event_label": _revision_event_label(revision.event, current_language),
+            "view_mode_label": _viewer_mode_label(revision.view_mode, current_language),
         }
         for revision in revisions
     ]
@@ -894,14 +900,14 @@ def revisions_page(
         context=_base_context(
             request,
             settings,
-            title=f"Changes {paste.slug}",
+            title=f"{translate(current_language, 'common.changes')} {paste.slug}",
             current_user=current_user,
             paste=paste,
             revision_entries=revision_entries,
             revision_count=len(revisions),
             current_edit_url=_edit_url(request, paste, current_user, key),
             current_view_url=_paste_view_url(request, paste, current_user, key),
-            creator_label=_profile_user_label(paste.creator),
+            creator_label=_profile_user_label(paste.creator, current_language),
         ),
     )
 
@@ -921,12 +927,13 @@ def revision_compare(
         return _expired_paste_response(request, session, settings, paste, current_user)
 
     revision = _get_revision_or_404(session, paste.id, revision_number)
-    current_panel = _build_content_view(paste.content, paste.syntax, paste.view_mode)
-    revision_panel = _build_content_view(revision.content, revision.syntax, revision.view_mode)
+    current_language = _resolve_language(request, current_user)
+    current_panel = _build_content_view(paste.content, paste.syntax, paste.view_mode, language=current_language)
+    revision_panel = _build_content_view(revision.content, revision.syntax, revision.view_mode, language=current_language)
     for panel in (current_panel, revision_panel):
         if panel["rendered_markdown"]:
             panel["rendered_markdown"] = _apply_task_lists(
-                _apply_wiki_links(panel["rendered_markdown"], session, current_user, key),
+                _apply_wiki_links(panel["rendered_markdown"], session, current_user, key, language=current_language),
                 False,
             )
 
@@ -936,7 +943,7 @@ def revision_compare(
         context=_base_context(
             request,
             settings,
-            title=f"Compare {paste.slug} v{revision.revision_number}",
+            title=f"{translate(current_language, 'revisions.compare_title')} {paste.slug} v{revision.revision_number}",
             current_user=current_user,
             paste=paste,
             revision=revision,
@@ -946,9 +953,9 @@ def revision_compare(
             current_edit_url=_edit_url(request, paste, current_user, key),
             revisions_url=_changes_url(request, paste, current_user, key),
             snapshot_url=_revision_snapshot_url(request, paste, revision.revision_number, current_user, key),
-            revision_editor_label=_profile_user_label(revision.editor),
-            revision_event_label=_revision_event_label(revision.event),
-            current_last_editor_label=_profile_user_label(paste.last_editor),
+            revision_editor_label=_profile_user_label(revision.editor, current_language),
+            revision_event_label=_revision_event_label(revision.event, current_language),
+            current_last_editor_label=_profile_user_label(paste.last_editor, current_language),
         ),
     )
 
@@ -968,11 +975,12 @@ def revision_view(
         return _expired_paste_response(request, session, settings, paste, current_user)
 
     revision = _get_revision_or_404(session, paste.id, revision_number)
-    revision_view_data = _build_content_view(revision.content, revision.syntax, revision.view_mode)
+    current_language = _resolve_language(request, current_user)
+    revision_view_data = _build_content_view(revision.content, revision.syntax, revision.view_mode, language=current_language)
     rendered_markdown = revision_view_data["rendered_markdown"]
     if rendered_markdown:
         rendered_markdown = _apply_task_lists(
-            _apply_wiki_links(rendered_markdown, session, current_user, key),
+            _apply_wiki_links(rendered_markdown, session, current_user, key, language=current_language),
             False,
         )
 
@@ -995,8 +1003,8 @@ def revision_view(
             current_view_url=_paste_view_url(request, paste, current_user, key),
             current_edit_url=_edit_url(request, paste, current_user, key),
             revisions_url=_changes_url(request, paste, current_user, key),
-            revision_editor_label=_profile_user_label(revision.editor),
-            revision_event_label=_revision_event_label(revision.event),
+            revision_editor_label=_profile_user_label(revision.editor, current_language),
+            revision_event_label=_revision_event_label(revision.event, current_language),
         ),
     )
 
@@ -1284,6 +1292,7 @@ def view_paste(
                 resolved_view_syntax="text",
                 line_count=1,
                 content_length=len(paste.content),
+                view_mode_label=_viewer_mode_label(paste.view_mode, current_language),
                 can_edit=can_edit,
                 changes_url=changes_url,
                 edit_url=edit_url,
@@ -1302,13 +1311,13 @@ def view_paste(
 
     pygments_theme = _resolve_pygments_theme(current_user)
     if unsafe_link:
-        view_data = _build_content_view(paste.content, "text", "code")
+        view_data = _build_content_view(paste.content, "text", "code", language=current_language)
         rendered_markdown = None
     else:
-        view_data = _build_content_view(paste.content, paste.syntax, paste.view_mode, pygments_theme)
+        view_data = _build_content_view(paste.content, paste.syntax, paste.view_mode, pygments_theme, language=current_language)
         rendered_markdown = view_data["rendered_markdown"]
         if rendered_markdown:
-            rendered_markdown = _apply_wiki_links(rendered_markdown, session, current_user, key)
+            rendered_markdown = _apply_wiki_links(rendered_markdown, session, current_user, key, language=current_language)
             rendered_markdown = _apply_task_lists(rendered_markdown, can_edit)
 
     response = templates.TemplateResponse(
@@ -1326,6 +1335,7 @@ def view_paste(
             resolved_view_syntax=view_data["resolved_view_syntax"],
             line_count=view_data["line_count"],
             content_length=view_data["content_length"],
+            view_mode_label=view_data["view_mode_label"],
             can_edit=can_edit,
             changes_url=changes_url,
             edit_url=edit_url,

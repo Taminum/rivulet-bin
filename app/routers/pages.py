@@ -15,6 +15,7 @@ from app.config import (
     get_settings,
 )
 from app.database import get_session
+from app.i18n import translate
 from app.models import Paste
 from fastapi.responses import HTMLResponse
 from sqlalchemy import or_, select
@@ -29,6 +30,7 @@ from app.services import (
     _current_user,
     _history_items,
     _purge_expired_pastes,
+    _resolve_language,
     templates,
 )
 
@@ -54,6 +56,7 @@ def home(
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
+    current_language = _resolve_language(request, current_user)
     requested_mode = mode if mode in VALID_MODE_VALUES else "auto"
     requested_syntax = syntax if syntax in VALID_SYNTAX_VALUES else "auto"
     return templates.TemplateResponse(
@@ -62,7 +65,7 @@ def home(
         context=_base_context(
             request,
             settings,
-            title="New paste",
+            title=translate(current_language, "home.title"),
             current_user=current_user,
             syntax_management="auto",
             form_values={
@@ -92,10 +95,16 @@ def about(
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
+    current_language = _resolve_language(request, current_user)
     return templates.TemplateResponse(
         request=request,
         name="about.html",
-        context=_base_context(request, settings, title="About", current_user=current_user),
+        context=_base_context(
+            request,
+            settings,
+            title=translate(current_language, "site.about"),
+            current_user=current_user,
+        ),
     )
 
 @router.get("/healthz")
@@ -110,6 +119,7 @@ def search_page(
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
+    current_language = _resolve_language(request, current_user)
     _purge_expired_pastes(session)
     query = q.strip()[:PUBLIC_SEARCH_QUERY_MAX_LENGTH]
     results = []
@@ -140,7 +150,7 @@ def search_page(
         context=_base_context(
             request,
             settings,
-            title="Search",
+            title=translate(current_language, "search.title"),
             current_user=current_user,
             query=query,
             results=results,

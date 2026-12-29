@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ current_language }}" data-default-theme="{{ default_theme_preference }}" data-ui='{{ client_texts | tojson }}'>
+<html lang="{{ current_language }}" data-default-theme="{{ default_theme_preference }}" data-asset-version="{{ asset_version }}" data-ui='{{ client_texts | tojson }}'>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -7,6 +7,7 @@
     <meta name="description" content="{{ tagline }}">
     {% block head_meta %}{% endblock %}
     <link rel="icon" type="image/svg+xml" href="/static/brand-owl.svg">
+    <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
     <link rel="manifest" href="/static/manifest.json">
     <meta name="theme-color" content="#08090a">
     <script src="/static/theme-init.js?v={{ asset_version }}"></script>

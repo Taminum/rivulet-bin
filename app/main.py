@@ -15,6 +15,7 @@ from fastapi import (
     Request,
 )
 from fastapi.responses import (
+    FileResponse,
     JSONResponse,
     PlainTextResponse,
 )
@@ -159,6 +160,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     static_directory = Path(__file__).resolve().parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_directory)), name="static")
     app.add_middleware(SecurityHeadersMiddleware, settings=resolved_settings)
+
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker() -> FileResponse:
+        response = FileResponse(
+            static_directory / "sw.js",
+            media_type="application/javascript; charset=utf-8",
+        )
+        response.headers["Service-Worker-Allowed"] = "/"
+        response.headers["Cache-Control"] = "no-cache"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
 
     @app.exception_handler(CSRFError)
     async def csrf_error_handler(request: Request, exc: CSRFError):

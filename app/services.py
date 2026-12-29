@@ -43,6 +43,7 @@ from app.access import (
     remaining_views,
 )
 from app.config import HOST_HEADER_RE, Settings, get_settings
+from app.database import engine as _database_engine
 from app.i18n import (
     SUPPORTED_LANGUAGES,
     SUPPORTED_THEME_PREFERENCES,
@@ -94,6 +95,7 @@ from collections import (
     defaultdict,
 )
 from dataclasses import dataclass
+from functools import lru_cache
 from datetime import (
     date,
     datetime,
@@ -117,7 +119,7 @@ from markupsafe import (
     Markup,
     escape,
 )
-from sqlalchemy import and_, delete, func, not_, or_, select, update
+from sqlalchemy import and_, delete, event, false, func, not_, or_, select, true, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import (
     Session,
@@ -214,7 +216,38 @@ HISTORY_COOKIE_NAME = "rivulet_history"
 
 HISTORY_LIMIT = 20
 
-ASSET_VERSION = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+PROFILE_PAGE_SIZE = 24
+
+STATIC_DIRECTORY = Path(__file__).resolve().parent / "static"
+
+
+def compute_asset_version(static_directory: Path | None = None) -> str:
+    """Content fingerprint of the static bundle.
+
+    Workers started at different times (or restarted) compute the same value
+    for the same files, so cache-busting URLs and the service worker cache
+    name stay stable across the whole deployment until an asset changes.
+    """
+    root = static_directory or STATIC_DIRECTORY
+    digest = hashlib.sha256()
+    if root.is_dir():
+        for path in sorted(root.rglob("*")):
+            if not path.is_file():
+                continue
+            relative = path.relative_to(root).as_posix()
+            digest.update(relative.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(path.read_bytes())
+            digest.update(b"\0")
+    return digest.hexdigest()[:12]
+
+
+@lru_cache(maxsize=1)
+def _default_asset_version() -> str:
+    return compute_asset_version()
+
+
+ASSET_VERSION = _default_asset_version()
 
 USERNAME_RE = re.compile(r"^[a-z0-9_]{3,32}$")
 
@@ -486,13 +519,16 @@ def _resolve_view_syntax(content: str, syntax: str, mode: str) -> str:
 
     return syntax
 
-def _viewer_mode_label(view_mode: str) -> str:
+def _viewer_mode_label(view_mode: str, language: str = "en") -> str:
     labels = {
-        "code": "Code",
-        "markdown": "Markdown",
-        "link": "Short link",
+        "code": "mode.code_short",
+        "markdown": "mode.markdown",
+        "link": "mode.link_short",
     }
-    return labels.get(view_mode, view_mode.capitalize())
+    key = labels.get(view_mode)
+    if key:
+        return translate(language, key)
+    return view_mode.capitalize()
 
 def _viewer_syntax_label(syntax: str, resolved_view_syntax: str, view_mode: str) -> str:
     if view_mode == "markdown":
@@ -508,6 +544,7 @@ def _build_content_view(
     syntax: str,
     view_mode: str,
     pygments_theme: str = DEFAULT_PYGMENTS_THEME,
+    language: str = "en",
 ) -> dict[str, object]:
     if view_mode == "markdown":
         rendered_markdown = render_markdown(content)
@@ -524,7 +561,7 @@ def _build_content_view(
         "resolved_view_syntax": resolved_view_syntax,
         "line_count": max(1, content.count("\n") + 1),
         "content_length": len(content),
-        "view_mode_label": _viewer_mode_label(view_mode),
+        "view_mode_label": _viewer_mode_label(view_mode, language),
         "display_syntax": _viewer_syntax_label(syntax, resolved_view_syntax, view_mode),
     }
 
@@ -566,6 +603,8 @@ def _apply_wiki_links(
     session: Session,
     current_user: User | None = None,
     key: str | None = None,
+    *,
+    language: str = "en",
 ) -> Markup:
     slugs = {match.group(1) for match in WIKI_LINK_RE.finditer(html)}
     if not slugs:
@@ -583,7 +622,8 @@ def _apply_wiki_links(
         label = (match.group(2) or slug).replace("<", "&lt;").replace(">", "&gt;")
         if slug in existing:
             return f'<a class="wiki-link" href="/{slug}">{label}</a>'
-        return f'<span class="wiki-link-broken" title="Paste not found">{label}</span>'
+        missing_title = str(escape(translate(language, "wiki.not_found")))
+        return f'<span class="wiki-link-broken" title="{missing_title}">{label}</span>'
 
     parts: list[str] = []
     code_depth = 0
@@ -915,6 +955,286 @@ def _render_auth_page(
         status_code=status_code,
     )
 
+LIKE_ESCAPE_CHAR = "!"
+
+if _database_engine.dialect.name == "sqlite":
+
+    @event.listens_for(_database_engine, "connect")
+    def _configure_sqlite_unicode_lower(dbapi_connection, _connection_record) -> None:
+        dbapi_connection.create_function(
+            "lower",
+            1,
+            lambda value: value.casefold() if isinstance(value, str) else value,
+            deterministic=True,
+        )
+
+
+def _like_escape(value: str) -> str:
+    return (
+        value.replace(LIKE_ESCAPE_CHAR, LIKE_ESCAPE_CHAR * 2)
+        .replace("%", f"{LIKE_ESCAPE_CHAR}%")
+        .replace("_", f"{LIKE_ESCAPE_CHAR}_")
+    )
+
+
+def _like_contains(value: str) -> str:
+    return f"%{_like_escape(value)}%"
+
+
+def _account_tab_model(tab: str):
+    if tab == "bookmarks":
+        return Bookmark
+    if tab == "notes":
+        return Note
+    return Paste
+
+
+def _account_tab_select(tab: str, user_id: int, *, columns=None):
+    if tab == "bookmarks":
+        stmt = select(*(columns or [Bookmark])).where(Bookmark.user_id == user_id)
+        return stmt, (Bookmark.updated_at.desc(), Bookmark.created_at.desc()), Bookmark
+    if tab == "notes":
+        stmt = select(*(columns or [Note])).where(Note.user_id == user_id)
+        return stmt, (Note.updated_at.desc(), Note.created_at.desc()), Note
+    link_condition = or_(Paste.is_url == true(), Paste.view_mode == "link")
+    saved_condition = and_(
+        or_(Paste.is_url.is_(None), Paste.is_url == false()),
+        or_(Paste.view_mode.is_(None), Paste.view_mode != "link"),
+    )
+    if tab == "links":
+        stmt = select(*(columns or [Paste])).where(
+            Paste.owner_id == user_id,
+            *active_paste_conditions(),
+            link_condition,
+        )
+        return stmt, (Paste.updated_at.desc(), Paste.created_at.desc()), Paste
+    if tab == "shared":
+        stmt = (
+            select(*(columns or [Paste]))
+            .join(PasteCollaborator, PasteCollaborator.paste_id == Paste.id)
+            .where(
+                PasteCollaborator.user_id == user_id,
+                or_(Paste.owner_id.is_(None), Paste.owner_id != user_id),
+                *active_paste_conditions(),
+            )
+        )
+        return stmt, (PasteCollaborator.joined_at.desc(),), Paste
+    stmt = select(*(columns or [Paste])).where(
+        Paste.owner_id == user_id,
+        *active_paste_conditions(),
+        saved_condition,
+    )
+    return stmt, (Paste.updated_at.desc(), Paste.created_at.desc()), Paste
+
+
+def _account_search_token_condition(tab: str, token: str):
+    pattern = _like_contains(token)
+    if tab in {"saved", "links", "shared"}:
+        return or_(
+            Paste.title.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+            Paste.slug.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+            Paste.tags_json.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+            Paste.creator.has(User.username.ilike(pattern, escape=LIKE_ESCAPE_CHAR)),
+            Paste.last_editor.has(User.username.ilike(pattern, escape=LIKE_ESCAPE_CHAR)),
+            and_(
+                or_(Paste.is_encrypted.is_(None), Paste.is_encrypted == false()),
+                Paste.content.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+            ),
+        )
+    if tab == "bookmarks":
+        return or_(
+            Bookmark.title.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+            Bookmark.url.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+            Bookmark.description.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+            Bookmark.tags_json.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+        )
+    return or_(
+        Note.title.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+        Note.content.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+        Note.tags_json.ilike(pattern, escape=LIKE_ESCAPE_CHAR),
+    )
+
+
+def _account_search_condition(tab: str, query: str):
+    tokens = [token for token in query.split() if token]
+    if not tokens:
+        return true()
+    return and_(*[_account_search_token_condition(tab, token) for token in tokens])
+
+
+def _account_tag_condition(model, tag: str):
+    pattern = f'%"{_like_escape(tag)}"%'
+    return model.tags_json.ilike(pattern, escape=LIKE_ESCAPE_CHAR)
+
+
+def _account_date_conditions(model, day: date) -> tuple:
+    start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+    end = start + timedelta(days=1)
+    return (model.created_at >= start, model.created_at < end)
+
+
+def _count_account_tab(session: Session, tab: str, user_id: int) -> int:
+    model = _account_tab_model(tab)
+    stmt, _, _ = _account_tab_select(tab, user_id, columns=[func.count(model.id)])
+    return int(session.scalar(stmt) or 0)
+
+
+def _account_lightweight_items(
+    session: Session,
+    tab: str,
+    user_id: int,
+    *,
+    search_query: str,
+    tag: str | None = None,
+) -> list[dict[str, object]]:
+    model = _account_tab_model(tab)
+    stmt, _, _ = _account_tab_select(tab, user_id, columns=[model.tags_json, model.created_at])
+    conditions = []
+    if search_query:
+        conditions.append(_account_search_condition(tab, search_query))
+    if tag:
+        conditions.append(_account_tag_condition(model, tag))
+    if conditions:
+        stmt = stmt.where(*conditions)
+    rows = session.execute(stmt).all()
+    return [
+        {
+            "tags": _deserialize_tags(tags_json),
+            "created_date": _item_created_date(created_at),
+        }
+        for tags_json, created_at in rows
+    ]
+
+
+def _account_pagination(
+    request: Request,
+    tab: str,
+    *,
+    page: int,
+    total_pages: int,
+    total_count: int,
+    tag: str | None,
+    search_query: str | None,
+    created: date | None,
+    month: date | None,
+) -> dict[str, object]:
+    def page_url(number: int) -> str:
+        return _build_account_redirect_url(
+            request,
+            tab,
+            tag=tag,
+            search_query=search_query,
+            created=created,
+            month=month,
+            page=number,
+        )
+
+    numbers: list[int | None] = []
+    if total_pages <= 7:
+        numbers = list(range(1, total_pages + 1))
+    else:
+        candidates = sorted({1, total_pages, page - 1, page, page + 1})
+        previous: int | None = None
+        for number in candidates:
+            if not 1 <= number <= total_pages:
+                continue
+            if previous is not None and number - previous > 1:
+                numbers.append(None)
+            numbers.append(number)
+            previous = number
+
+    pages = [
+        {"ellipsis": True}
+        if number is None
+        else {"number": number, "url": page_url(number), "is_current": number == page}
+        for number in numbers
+    ]
+    return {
+        "page": page,
+        "total_pages": total_pages,
+        "total_count": total_count,
+        "page_size": PROFILE_PAGE_SIZE,
+        "previous_url": page_url(page - 1) if page > 1 else None,
+        "next_url": page_url(page + 1) if page < total_pages else None,
+        "pages": pages,
+    }
+
+
+def _account_recent_items(
+    request: Request,
+    session: Session,
+    settings: Settings,
+    current_user: User,
+    language: str,
+) -> list[dict[str, object]]:
+    entries: list[dict[str, object]] = []
+    recent_pastes = session.scalars(
+        select(Paste)
+        .where(Paste.owner_id == current_user.id, *active_paste_conditions())
+        .order_by(Paste.updated_at.desc(), Paste.created_at.desc())
+        .limit(5)
+    ).all()
+    for paste in recent_pastes:
+        is_link = bool(paste.is_url or paste.view_mode == "link")
+        external_url = _profile_preview_url(paste) if is_link else None
+        if is_link:
+            url = external_url or _build_account_redirect_url(request, "links")
+        elif paste.slug in settings.reserved_slugs:
+            url = request.url_for("raw_paste", slug=paste.slug).path
+        else:
+            url = request.url_for("view_paste", slug=paste.slug).path
+        entries.append(
+            {
+                "kind": "paste",
+                "kind_label": translate(language, "account.recent_paste"),
+                "title": _truncate_text(paste.title or paste.slug, 64),
+                "url": url,
+                "external": bool(external_url),
+                "updated_at": paste.updated_at,
+            }
+        )
+    recent_bookmarks = session.scalars(
+        select(Bookmark)
+        .where(Bookmark.user_id == current_user.id)
+        .order_by(Bookmark.updated_at.desc(), Bookmark.created_at.desc())
+        .limit(5)
+    ).all()
+    for bookmark in recent_bookmarks:
+        safe_url = normalize_external_url(bookmark.url)
+        entries.append(
+            {
+                "kind": "bookmark",
+                "kind_label": translate(language, "account.recent_bookmark"),
+                "title": _truncate_text(_bookmark_display_title(bookmark), 64),
+                "url": safe_url or _build_account_redirect_url(request, "bookmarks"),
+                "external": bool(safe_url),
+                "updated_at": bookmark.updated_at,
+            }
+        )
+    recent_notes = session.scalars(
+        select(Note)
+        .where(Note.user_id == current_user.id)
+        .order_by(Note.updated_at.desc(), Note.created_at.desc())
+        .limit(5)
+    ).all()
+    for note in recent_notes:
+        entries.append(
+            {
+                "kind": "note",
+                "kind_label": translate(language, "account.recent_note"),
+                "title": _truncate_text(_note_display_title(note, language), 64),
+                "url": _build_account_redirect_url(request, "notes", note_edit=note.id),
+                "external": False,
+                "updated_at": note.updated_at,
+            }
+        )
+    entries.sort(
+        key=lambda entry: _as_utc(entry["updated_at"]) or datetime.min.replace(tzinfo=timezone.utc),
+        reverse=True,
+    )
+    return entries[:5]
+
+
 def _render_account_page(
     request: Request,
     session: Session,
@@ -926,6 +1246,7 @@ def _render_account_page(
     active_search: str | None = None,
     active_created: str | date | None = None,
     active_month: str | date | None = None,
+    active_page: int = 1,
     deleted: str | None = None,
     updated_tags: str | None = None,
     notice: str | None = None,
@@ -955,76 +1276,154 @@ def _render_account_page(
     normalized_created = _normalize_account_date(active_created)
     normalized_month = _normalize_account_month(active_month, fallback=normalized_created)
 
-    owned_pastes = session.scalars(
-        select(Paste)
-        .options(joinedload(Paste.creator), joinedload(Paste.last_editor))
-        .where(Paste.owner_id == current_user.id, *active_paste_conditions())
-        .order_by(Paste.updated_at.desc(), Paste.created_at.desc())
-    ).all()
-
-    shared_memberships = session.scalars(
-        select(PasteCollaborator)
-        .options(
-            joinedload(PasteCollaborator.paste).joinedload(Paste.creator),
-            joinedload(PasteCollaborator.paste).joinedload(Paste.last_editor),
-        )
-        .where(PasteCollaborator.user_id == current_user.id)
-        .order_by(PasteCollaborator.joined_at.desc())
-    ).all()
-
-    bookmarks = session.scalars(
-        select(Bookmark)
-        .where(Bookmark.user_id == current_user.id)
-        .order_by(Bookmark.updated_at.desc(), Bookmark.created_at.desc())
-    ).all()
-
-    notes = session.scalars(
-        select(Note)
-        .where(Note.user_id == current_user.id)
-        .order_by(Note.updated_at.desc(), Note.created_at.desc())
-    ).all()
-
-    shared_pastes = [
-        membership.paste
-        for membership in shared_memberships
-        if membership.paste is not None
-        and membership.paste.owner_id != current_user.id
-        and not is_paste_expired(membership.paste)
-    ]
-
-    owned_items = _profile_items(request, owned_pastes, current_user, shared=False, language=language, settings=settings)
-    shared_items = _profile_items(request, shared_pastes, current_user, shared=True, language=language, settings=settings)
-    saved_items = [item for item in owned_items if item.get("preview_kind") != "link"]
-    short_link_items = [item for item in owned_items if item.get("preview_kind") == "link"]
-    bookmark_items = _bookmark_items(
-        request,
-        bookmarks,
-        normalized_tag,
-        normalized_search,
-        normalized_created,
-        normalized_month,
-    )
-    note_items = _note_items(
-        request,
-        notes,
-        normalized_tag,
-        normalized_search,
-        normalized_created,
-        normalized_month,
-    )
-
-    tab_items = {
-        "saved": saved_items,
-        "links": short_link_items,
-        "shared": shared_items,
-        "bookmarks": bookmark_items,
-        "notes": note_items,
-        "settings": [],
+    tab_counts = {
+        tab_key: _count_account_tab(session, tab_key, current_user.id)
+        for tab_key in ("saved", "links", "shared", "bookmarks", "notes")
     }
-    current_tab_items = tab_items[normalized_tab]
-    searched_items = _filter_profile_items_by_search(current_tab_items, normalized_search) if normalized_tab != "settings" else []
-    tag_scoped_items = _filter_profile_items_by_tag(searched_items, normalized_tag) if normalized_tab != "settings" else []
-    filtered_items = _filter_profile_items_by_created_date(tag_scoped_items, normalized_created) if normalized_tab != "settings" else []
+
+    profile_items: list[dict[str, object]] = []
+    bookmark_items: list[dict[str, object]] = []
+    note_items: list[dict[str, object]] = []
+    sidebar_tag_items: list[dict[str, object]] = []
+    calendar_context: dict[str, object] = {
+        "label": "",
+        "weekdays": [],
+        "weeks": [],
+        "previous_url": "#",
+        "next_url": "#",
+    }
+    pagination: dict[str, object] = {
+        "page": 1,
+        "total_pages": 1,
+        "total_count": 0,
+        "page_size": PROFILE_PAGE_SIZE,
+        "previous_url": None,
+        "next_url": None,
+        "pages": [],
+    }
+    profile_count = 0
+    current_page = max(1, active_page or 1)
+    recent_items: list[dict[str, object]] = []
+    has_active_filters = bool(normalized_search or normalized_tag or normalized_created)
+
+    if normalized_tab != "settings":
+        tab_model = _account_tab_model(normalized_tab)
+        sidebar_rows = _account_lightweight_items(
+            session,
+            normalized_tab,
+            current_user.id,
+            search_query=normalized_search,
+        )
+        sidebar_tag_items = _account_tag_summary(
+            request,
+            sidebar_rows,
+            normalized_tab,
+            search_query=normalized_search,
+            active_tag=normalized_tag,
+            active_date=normalized_created,
+            active_month=normalized_month,
+        )
+        calendar_rows = _account_lightweight_items(
+            session,
+            normalized_tab,
+            current_user.id,
+            search_query=normalized_search,
+            tag=normalized_tag,
+        )
+        calendar_context = _account_calendar_context(
+            request,
+            calendar_rows,
+            normalized_tab,
+            search_query=normalized_search,
+            active_tag=normalized_tag,
+            active_date=normalized_created,
+            active_month=normalized_month,
+            language=language,
+        )
+
+        conditions = []
+        if normalized_search:
+            conditions.append(_account_search_condition(normalized_tab, normalized_search))
+        if normalized_tag:
+            conditions.append(_account_tag_condition(tab_model, normalized_tag))
+        if normalized_created:
+            conditions.extend(_account_date_conditions(tab_model, normalized_created))
+
+        count_stmt, _, _ = _account_tab_select(
+            normalized_tab,
+            current_user.id,
+            columns=[func.count(tab_model.id)],
+        )
+        if conditions:
+            count_stmt = count_stmt.where(*conditions)
+        profile_count = int(session.scalar(count_stmt) or 0)
+        total_pages = max(1, (profile_count + PROFILE_PAGE_SIZE - 1) // PROFILE_PAGE_SIZE)
+        current_page = min(current_page, total_pages)
+        pagination = _account_pagination(
+            request,
+            normalized_tab,
+            page=current_page,
+            total_pages=total_pages,
+            total_count=profile_count,
+            tag=normalized_tag,
+            search_query=normalized_search,
+            created=normalized_created,
+            month=normalized_month,
+        )
+
+        if profile_count:
+            items_stmt, order_columns, _ = _account_tab_select(normalized_tab, current_user.id)
+            if normalized_tab in {"saved", "links", "shared"}:
+                items_stmt = items_stmt.options(
+                    joinedload(Paste.creator),
+                    joinedload(Paste.last_editor),
+                )
+            if conditions:
+                items_stmt = items_stmt.where(*conditions)
+            page_rows = session.scalars(
+                items_stmt.order_by(*order_columns)
+                .limit(PROFILE_PAGE_SIZE)
+                .offset((current_page - 1) * PROFILE_PAGE_SIZE)
+            ).all()
+            if normalized_tab in {"saved", "links", "shared"}:
+                profile_items = _profile_items(
+                    request,
+                    page_rows,
+                    current_user,
+                    shared=normalized_tab == "shared",
+                    language=language,
+                    settings=settings,
+                    active_tab=normalized_tab,
+                    active_tag=normalized_tag,
+                    active_search=normalized_search,
+                    active_created=normalized_created,
+                    active_month=normalized_month,
+                    page=current_page,
+                )
+            elif normalized_tab == "bookmarks":
+                bookmark_items = _bookmark_items(
+                    request,
+                    page_rows,
+                    normalized_tag,
+                    normalized_search,
+                    normalized_created,
+                    normalized_month,
+                    language=language,
+                    page=current_page,
+                )
+            else:
+                note_items = _note_items(
+                    request,
+                    page_rows,
+                    normalized_tag,
+                    normalized_search,
+                    normalized_created,
+                    normalized_month,
+                    language=language,
+                    page=current_page,
+                )
+        if not has_active_filters and current_page == 1:
+            recent_items = _account_recent_items(request, session, settings, current_user, language)
 
     bookmark_form_id = _coerce_identifier((bookmark_form or {}).get("id"))
     note_form_id = _coerce_identifier((note_form or {}).get("id"))
@@ -1074,7 +1473,6 @@ def _render_account_page(
         "notes": {"label": tr("account.new_note"), "url": "#note-form"},
         "settings": None,
     }[normalized_tab]
-    profile_count = len(filtered_items)
     search_placeholder = {
         "saved": tr("account.search_saved"),
         "links": tr("account.search_links"),
@@ -1083,33 +1481,6 @@ def _render_account_page(
         "notes": tr("account.search_notes"),
         "settings": "",
     }[normalized_tab]
-    sidebar_tag_items = (
-        _account_tag_summary(
-            request,
-            searched_items,
-            normalized_tab,
-            search_query=normalized_search,
-            active_tag=normalized_tag,
-            active_date=normalized_created,
-            active_month=normalized_month,
-        )
-        if normalized_tab != "settings"
-        else []
-    )
-    calendar_context = (
-        _account_calendar_context(
-            request,
-            tag_scoped_items,
-            normalized_tab,
-            search_query=normalized_search,
-            active_tag=normalized_tag,
-            active_date=normalized_created,
-            active_month=normalized_month,
-            language=language,
-        )
-        if normalized_tab != "settings"
-        else {"label": "", "weekdays": [], "weeks": [], "previous_url": "#", "next_url": "#"}
-    )
 
     return templates.TemplateResponse(
         request=request,
@@ -1117,7 +1488,7 @@ def _render_account_page(
         context=_base_context(
             request,
             settings,
-            title="Profile",
+            title=tr("site.profile"),
             current_user=current_user,
             account_tab=normalized_tab,
             active_tag=normalized_tag,
@@ -1126,14 +1497,16 @@ def _render_account_page(
             active_month=_format_account_month(normalized_month),
             active_section_label=active_section_label,
             profile_count=profile_count,
-            profile_items=filtered_items if normalized_tab in {"saved", "links", "shared"} else [],
-            bookmark_items=filtered_items if normalized_tab == "bookmarks" else [],
-            note_items=filtered_items if normalized_tab == "notes" else [],
-            owned_count=len(saved_items),
-            short_link_count=len(short_link_items),
-            shared_count=len(shared_items),
-            bookmark_count=len(bookmark_items),
-            note_count=len(note_items),
+            profile_items=profile_items,
+            bookmark_items=bookmark_items,
+            note_items=note_items,
+            recent_items=recent_items,
+            pagination=pagination,
+            owned_count=tab_counts["saved"],
+            short_link_count=tab_counts["links"],
+            shared_count=tab_counts["shared"],
+            bookmark_count=tab_counts["bookmarks"],
+            note_count=tab_counts["notes"],
             saved_tab_url=_account_url(request, "saved", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month),
             links_tab_url=_account_url(request, "links", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month),
             shared_tab_url=_account_url(request, "shared", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month),
@@ -1161,7 +1534,7 @@ def _render_account_page(
             search_placeholder=search_placeholder,
             calendar_context=calendar_context,
             sidebar_tag_items=sidebar_tag_items,
-            has_active_filters=bool(normalized_search or normalized_tag or normalized_created),
+            has_active_filters=has_active_filters,
             bookmark_dialog_open=bookmark_error is not None or bool(bookmark_form_values["id"]),
             bookmark_form_values=bookmark_form_values,
             bookmark_form_action=(
@@ -2012,6 +2385,7 @@ def _build_account_redirect_url(
     search_query: str | None = None,
     created: str | date | None = None,
     month: str | date | None = None,
+    page: int | None = None,
     bookmark_edit: int | None = None,
     note_edit: int | None = None,
     deleted: str | None = None,
@@ -2033,6 +2407,8 @@ def _build_account_redirect_url(
     normalized_month = _normalize_account_month(month, fallback=normalized_created)
     if month is not None:
         params.append(("month", normalized_month.strftime("%Y-%m")))
+    if page is not None and page > 1:
+        params.append(("page", str(page)))
     if notice in ACCOUNT_NOTICE_KEYS:
         params.append(("notice", notice))
     for name, value in (
@@ -2055,6 +2431,33 @@ def _build_account_redirect_url(
         params.append(("updated_tags", updated_slug))
     return f"{request.url_for('account').path}?{urlencode(params)}"
 
+def _account_tag_links(
+    request: Request,
+    tab: str,
+    tags: list[str],
+    *,
+    active_tag: str | None,
+    search_query: str | None,
+    created: date | None,
+    month: date | None,
+) -> list[dict[str, object]]:
+    return [
+        {
+            "tag": tag,
+            "is_active": active_tag == tag,
+            "url": _build_account_redirect_url(
+                request,
+                tab,
+                tag=tag,
+                search_query=search_query,
+                created=created,
+                month=month,
+            ),
+        }
+        for tag in tags
+    ]
+
+
 def _profile_items(
     request: Request,
     pastes: list[Paste],
@@ -2063,6 +2466,12 @@ def _profile_items(
     shared: bool,
     language: str,
     settings: Settings | None = None,
+    active_tab: str = "saved",
+    active_tag: str | None = None,
+    active_search: str | None = None,
+    active_created: date | None = None,
+    active_month: date | None = None,
+    page: int | None = None,
 ) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
     for paste in pastes:
@@ -2070,10 +2479,20 @@ def _profile_items(
         edit_path = request.url_for("edit_paste_form", slug=paste.slug).path
         share_edit_url = _public_url(request, settings, edit_path)
         share_edit_url = f"{share_edit_url}?{urlencode({'key': paste.edit_key})}"
+        tags = _paste_tags(paste)
         items.append(
             {
                 "paste": paste,
-                "tags": _paste_tags(paste),
+                "tags": tags,
+                "tag_links": _account_tag_links(
+                    request,
+                    active_tab,
+                    tags,
+                    active_tag=active_tag,
+                    search_query=active_search,
+                    created=active_created,
+                    month=active_month,
+                ),
                 "created_at": paste.created_at,
                 "created_date": _item_created_date(paste.created_at),
                 "public_url": _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
@@ -2087,19 +2506,13 @@ def _profile_items(
                 "preview_html": _profile_preview_html(paste, resolved_syntax),
                 "preview_label": _profile_preview_label(paste, resolved_syntax, language),
                 "display_syntax": _profile_syntax_label(paste, resolved_syntax, language),
+                "view_mode_label": _viewer_mode_label(paste.view_mode, language),
                 "creator_label": _profile_user_label(paste.creator, language),
                 "last_editor_label": _profile_user_label(paste.last_editor, language),
                 "is_shared": shared,
+                "slug_conflict": bool(settings and paste.slug in settings.reserved_slugs),
                 "can_manage_tags": _can_user_edit_paste(paste, current_user),
                 "can_delete": _can_user_delete_paste(paste, current_user),
-                "search_text": _search_blob(
-                    paste.title,
-                    paste.slug,
-                    "" if paste.is_encrypted else paste.content[:2000],
-                    " ".join(_paste_tags(paste)),
-                    paste.creator.username if paste.creator else "",
-                    paste.last_editor.username if paste.last_editor else "",
-                ),
             }
         )
     return items
@@ -2111,14 +2524,27 @@ def _bookmark_items(
     active_search: str | None = None,
     active_created: date | None = None,
     active_month: date | None = None,
+    *,
+    language: str = "en",
+    page: int | None = None,
 ) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
     for bookmark in bookmarks:
         host = _bookmark_host(bookmark.url)
+        tags = _bookmark_tags(bookmark)
         items.append(
             {
                 "bookmark": bookmark,
-                "tags": _bookmark_tags(bookmark),
+                "tags": tags,
+                "tag_links": _account_tag_links(
+                    request,
+                    "bookmarks",
+                    tags,
+                    active_tag=active_tag,
+                    search_query=active_search,
+                    created=active_created,
+                    month=active_month,
+                ),
                 "created_at": bookmark.created_at,
                 "created_date": _item_created_date(bookmark.created_at),
                 "display_title": _bookmark_display_title(bookmark),
@@ -2126,12 +2552,6 @@ def _bookmark_items(
                 "safe_url": normalize_external_url(bookmark.url),
                 "host": host,
                 "preview_text": _bookmark_preview_text(bookmark),
-                "search_text": _search_blob(
-                    bookmark.title,
-                    bookmark.url,
-                    bookmark.description,
-                    " ".join(_bookmark_tags(bookmark)),
-                ),
                 "edit_url": _build_account_redirect_url(
                     request,
                     "bookmarks",
@@ -2139,6 +2559,7 @@ def _bookmark_items(
                     search_query=active_search,
                     created=active_created,
                     month=active_month,
+                    page=page,
                     bookmark_edit=bookmark.id,
                 ),
             }
@@ -2152,26 +2573,34 @@ def _note_items(
     active_search: str | None = None,
     active_created: date | None = None,
     active_month: date | None = None,
+    *,
+    language: str = "en",
+    page: int | None = None,
 ) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
     for note in notes:
+        tags = _note_tags(note)
         items.append(
             {
                 "note": note,
-                "tags": _note_tags(note),
+                "tags": tags,
+                "tag_links": _account_tag_links(
+                    request,
+                    "notes",
+                    tags,
+                    active_tag=active_tag,
+                    search_query=active_search,
+                    created=active_created,
+                    month=active_month,
+                ),
                 "created_at": note.created_at,
                 "created_date": _item_created_date(note.created_at),
-                "display_title": _note_display_title(note),
-                "preview_text": _excerpt_text(note.content),
-                "preview_html": _note_preview_html(note.content),
-                "content_html": _note_content_html(note.content),
+                "display_title": _note_display_title(note, language),
+                "preview_text": _excerpt_text(note.content, language=language),
+                "preview_html": _note_preview_html(note.content, language=language),
+                "content_html": _note_content_html(note.content, language=language),
                 "line_count": max(1, note.content.count("\n") + 1),
                 "char_count": len(note.content),
-                "search_text": _search_blob(
-                    note.title,
-                    note.content[:2000],
-                    " ".join(_note_tags(note)),
-                ),
                 "edit_url": _build_account_redirect_url(
                     request,
                     "notes",
@@ -2179,6 +2608,7 @@ def _note_items(
                     search_query=active_search,
                     created=active_created,
                     month=active_month,
+                    page=page,
                     note_edit=note.id,
                 ),
             }
@@ -2207,12 +2637,12 @@ def _profile_preview_text(paste: Paste, language: str = "en") -> str:
 
     content = paste.content.replace("\r\n", "\n").strip()
     if not content:
-        return "No content"
+        return translate(language, "common.no_content")
 
     if paste.is_url or paste.view_mode == "link":
         return content
 
-    return _excerpt_text(content)
+    return _excerpt_text(content, language=language)
 
 def _profile_preview_html(paste: Paste, resolved_syntax: str) -> Markup | None:
     if paste.is_encrypted or paste.is_url or paste.view_mode in {"link", "markdown"}:
@@ -2256,10 +2686,16 @@ def _truncate_text(value: str, max_length: int) -> str:
         return value
     return value[: max_length - 3].rstrip() + "..."
 
-def _excerpt_text(content: str, *, max_lines: int = 8, max_chars: int = 340) -> str:
+def _excerpt_text(
+    content: str,
+    *,
+    max_lines: int = 8,
+    max_chars: int = 340,
+    language: str = "en",
+) -> str:
     normalized = content.replace("\r\n", "\n").strip()
     if not normalized:
-        return "No content"
+        return translate(language, "common.no_content")
 
     lines = normalized.split("\n")
     excerpt = "\n".join(lines[:max_lines]).strip()
@@ -2267,11 +2703,11 @@ def _excerpt_text(content: str, *, max_lines: int = 8, max_chars: int = 340) -> 
         excerpt = excerpt[:max_chars].rstrip() + "..."
     return excerpt
 
-def _note_content_html(content: str) -> Markup:
-    return _note_rich_html(content)
+def _note_content_html(content: str, language: str = "en") -> Markup:
+    return _note_rich_html(content, language=language)
 
-def _note_preview_html(content: str) -> Markup:
-    return _note_rich_html(content, max_lines=6, max_chars=320)
+def _note_preview_html(content: str, language: str = "en") -> Markup:
+    return _note_rich_html(content, max_lines=6, max_chars=320, language=language)
 
 NOTE_TASK_RE = re.compile(r"^ {0,3}[-*+] \[([ xX])\](?:\s+(.*))?$")
 
@@ -2280,15 +2716,17 @@ def _note_rich_html(
     *,
     max_lines: int | None = None,
     max_chars: int | None = None,
+    language: str = "en",
 ) -> Markup:
     if max_lines is not None or max_chars is not None:
         normalized = _excerpt_text(
             content,
             max_lines=max_lines or 8,
             max_chars=max_chars or 340,
+            language=language,
         )
     else:
-        normalized = content.replace("\r\n", "\n").strip() or "No content"
+        normalized = content.replace("\r\n", "\n").strip() or translate(language, "common.no_content")
 
     rendered_lines: list[str] = []
     task_index = 0
@@ -2661,13 +3099,13 @@ def _bookmark_preview_text(bookmark: Bookmark) -> str:
     description = (bookmark.description or "").strip()
     return _truncate_text(description or bookmark.url, 260)
 
-def _note_display_title(note: Note) -> str:
+def _note_display_title(note: Note, language: str = "en") -> str:
     if note.title:
         return note.title
 
     first_line = next((line.strip() for line in note.content.splitlines() if line.strip()), "")
     if not first_line:
-        return "Untitled note"
+        return translate(language, "account.untitled_note")
     return _truncate_text(first_line, 72)
 
 def _profile_user_label(user: User | None, language: str = "en") -> str:
@@ -2675,12 +3113,12 @@ def _profile_user_label(user: User | None, language: str = "en") -> str:
         return translate(language, "common.guest")
     return f"@{user.username}"
 
-def _revision_event_label(event: str) -> str:
+def _revision_event_label(event: str, language: str = "en") -> str:
     if event == "created":
-        return "Created"
+        return translate(language, "revisions.event_created")
     if event == "toggled":
-        return "Checklist updated"
-    return "Saved"
+        return translate(language, "revisions.event_toggled")
+    return translate(language, "revisions.event_saved")
 
 def _normalize_account_tab(tab: str | None) -> str:
     if tab in {"links", "shared", "bookmarks", "notes", "settings"}:
@@ -2695,6 +3133,7 @@ def _account_url(
     search_query: str | None = None,
     created: str | date | None = None,
     month: str | date | None = None,
+    page: int | None = None,
 ) -> str:
     return _build_account_redirect_url(
         request,
@@ -2703,6 +3142,7 @@ def _account_url(
         search_query=search_query,
         created=created,
         month=month,
+        page=page,
     )
 
 def _account_message(
@@ -3478,13 +3918,14 @@ def _home_with_error(
     status_code: int = status.HTTP_400_BAD_REQUEST,
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
+    language = _resolve_language(request, current_user)
     return templates.TemplateResponse(
         request=request,
         name="home.html",
         context=_base_context(
             request,
             settings,
-            title="New paste",
+            title=translate(language, "home.title"),
             current_user=current_user,
             syntax_management=_syntax_management(requested_syntax or syntax),
             form_values={
@@ -3528,13 +3969,14 @@ def _edit_with_error(
     status_code: int = status.HTTP_400_BAD_REQUEST,
 ) -> HTMLResponse:
     current_user = _current_user(request, session, settings)
+    language = _resolve_language(request, current_user)
     return templates.TemplateResponse(
         request=request,
         name="edit.html",
         context=_base_context(
             request,
             settings,
-            title=f"Edit {paste.slug}",
+            title=f"{translate(language, 'common.edit')} {paste.slug}",
             current_user=current_user,
             paste=paste,
             key=key,

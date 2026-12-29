@@ -2813,3 +2813,82 @@ body.note-open {
 .account-settings-confirm input[type="checkbox"] {
     margin-top: 0.2rem;
 }
+
+/* Account pagination, recent strip and reserved-slug warnings */
+.account-recent {
+    margin-bottom: 16px;
+    padding: 12px 16px;
+}
+
+.account-recent-header {
+    margin-bottom: 6px;
+}
+
+.account-recent-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.account-recent-item {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    max-width: 100%;
+    font-size: 0.85rem;
+}
+
+.account-recent-item a {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 220px;
+}
+
+.account-recent-kind {
+    color: var(--text-faint);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.account-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 18px;
+}
+
+.account-pagination-summary {
+    margin: 0 4px;
+}
+
+.account-pagination-pages {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.account-pagination-ellipsis {
+    color: var(--text-faint);
+    padding: 0 4px;
+}
+
+.account-pagination .nav-button.is-active {
+    border-color: var(--primary);
+    color: var(--primary-strong);
+}
+
+.account-slug-warning {
+    margin: 8px 0;
+    font-size: 0.82rem;
+}
+
+.is-copy-error {
+    color: var(--danger-text);
+}

@@ -63,6 +63,7 @@ from app.services import (
     _cleanup_expired_paste,
     _clear_auth_cookie,
     _clear_history_cookie,
+    _coerce_identifier,
     _current_user,
     _delete_paste_with_links,
     _delete_user_account,
@@ -124,6 +125,7 @@ def account(
     q: str | None = Query(default=None),
     created: str | None = Query(default=None),
     month: str | None = Query(default=None),
+    page: int = Query(default=1),
     bookmark_edit: int | None = Query(default=None),
     note_edit: int | None = Query(default=None),
     session: Session = Depends(get_session),
@@ -143,6 +145,7 @@ def account(
         active_search=q,
         active_created=created,
         active_month=month,
+        active_page=page,
         deleted=deleted,
         updated_tags=updated_tags,
         notice=notice,
@@ -474,6 +477,7 @@ def create_bookmark(
     filter_search: str = Form(default=""),
     filter_created: str = Form(default=""),
     filter_month: str = Form(default=""),
+    filter_page: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -509,6 +513,7 @@ def create_bookmark(
             active_search=filter_search,
             active_created=filter_created,
             active_month=filter_month,
+            active_page=_coerce_identifier(filter_page) or 1,
             bookmark_form=_bookmark_form_state(
                 title=cleaned_title,
                 url=url,
@@ -536,6 +541,7 @@ def create_bookmark(
         search_query=filter_search,
         created=filter_created,
         month=filter_month,
+        page=_coerce_identifier(filter_page),
     )
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -551,6 +557,7 @@ def update_bookmark(
     filter_search: str = Form(default=""),
     filter_created: str = Form(default=""),
     filter_month: str = Form(default=""),
+    filter_page: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -587,6 +594,7 @@ def update_bookmark(
             active_search=filter_search,
             active_created=filter_created,
             active_month=filter_month,
+            active_page=_coerce_identifier(filter_page) or 1,
             bookmark_form=_bookmark_form_state(
                 bookmark_id=bookmark.id,
                 title=cleaned_title,
@@ -613,6 +621,7 @@ def update_bookmark(
         search_query=filter_search,
         created=filter_created,
         month=filter_month,
+        page=_coerce_identifier(filter_page),
     )
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -626,6 +635,7 @@ def update_account_bookmark_tags(
     filter_search: str = Form(default=""),
     filter_created: str = Form(default=""),
     filter_month: str = Form(default=""),
+    filter_page: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -652,6 +662,7 @@ def update_account_bookmark_tags(
         search_query=filter_search,
         created=filter_created,
         month=filter_month,
+        page=_coerce_identifier(filter_page),
     )
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -664,6 +675,7 @@ def delete_account_bookmark(
     filter_search: str = Form(default=""),
     filter_created: str = Form(default=""),
     filter_month: str = Form(default=""),
+    filter_page: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -686,6 +698,7 @@ def delete_account_bookmark(
         search_query=filter_search,
         created=filter_created,
         month=filter_month,
+        page=_coerce_identifier(filter_page),
     )
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -699,6 +712,7 @@ def create_note(
     filter_search: str = Form(default=""),
     filter_created: str = Form(default=""),
     filter_month: str = Form(default=""),
+    filter_page: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -731,6 +745,7 @@ def create_note(
             active_search=filter_search,
             active_created=filter_created,
             active_month=filter_month,
+            active_page=_coerce_identifier(filter_page) or 1,
             note_form=_note_form_state(
                 title=cleaned_title,
                 content=note_content,
@@ -756,6 +771,7 @@ def create_note(
         search_query=filter_search,
         created=filter_created,
         month=filter_month,
+        page=_coerce_identifier(filter_page),
     )
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -770,6 +786,7 @@ def update_note(
     filter_search: str = Form(default=""),
     filter_created: str = Form(default=""),
     filter_month: str = Form(default=""),
+    filter_page: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -803,6 +820,7 @@ def update_note(
             active_search=filter_search,
             active_created=filter_created,
             active_month=filter_month,
+            active_page=_coerce_identifier(filter_page) or 1,
             note_form=_note_form_state(
                 note_id=note.id,
                 title=cleaned_title,
@@ -827,6 +845,7 @@ def update_note(
         search_query=filter_search,
         created=filter_created,
         month=filter_month,
+        page=_coerce_identifier(filter_page),
     )
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -840,6 +859,7 @@ def update_account_note_tags(
     filter_search: str = Form(default=""),
     filter_created: str = Form(default=""),
     filter_month: str = Form(default=""),
+    filter_page: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -866,6 +886,7 @@ def update_account_note_tags(
         search_query=filter_search,
         created=filter_created,
         month=filter_month,
+        page=_coerce_identifier(filter_page),
     )
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -905,6 +926,7 @@ def delete_account_note(
     filter_search: str = Form(default=""),
     filter_created: str = Form(default=""),
     filter_month: str = Form(default=""),
+    filter_page: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -927,6 +949,7 @@ def delete_account_note(
         search_query=filter_search,
         created=filter_created,
         month=filter_month,
+        page=_coerce_identifier(filter_page),
     )
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -940,6 +963,7 @@ def update_account_tags(
     filter_search: str = Form(default=""),
     filter_created: str = Form(default=""),
     filter_month: str = Form(default=""),
+    filter_page: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -973,6 +997,7 @@ def update_account_tags(
         search_query=filter_search,
         created=filter_created,
         month=filter_month,
+        page=_coerce_identifier(filter_page),
     )
     return RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -985,6 +1010,7 @@ def delete_account_paste(
     filter_search: str = Form(default=""),
     filter_created: str = Form(default=""),
     filter_month: str = Form(default=""),
+    filter_page: str = Form(default=""),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
@@ -1010,6 +1036,7 @@ def delete_account_paste(
         search_query=filter_search,
         created=filter_created,
         month=filter_month,
+        page=_coerce_identifier(filter_page),
     )
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
     _remove_history_slug(response, request, deleted_slug)
