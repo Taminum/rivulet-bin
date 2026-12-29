@@ -103,12 +103,22 @@ Take a backup before every upgrade and verify that you can restore it.
 PostgreSQL:
 
 ```bash
-# backup (custom format)
-pg_dump --format=custom --no-owner --no-privileges --file=rivulet-backup.dump "$DATABASE_URL"
+# DATABASE_URL uses the SQLAlchemy scheme postgresql+psycopg://;
+# libpq tools (pg_dump, pg_restore, psql) need postgresql://
+PG_URL="${DATABASE_URL/postgresql+psycopg:/postgresql:}"
 
-# restore into an empty database
-createdb -U postgres rivulet_restore
+# backup (custom format)
+pg_dump --format=custom --no-owner --no-privileges --file=rivulet-backup.dump "$PG_URL"
+
+# restore into an empty database (use your own host/port/credentials)
+createdb -h localhost -p 5432 -U postgres rivulet_restore
 pg_restore --no-owner --no-privileges --dbname=postgresql://postgres:postgres@localhost:5432/rivulet_restore rivulet-backup.dump
+```
+
+When running the stack with Docker Compose, you can run `pg_dump` inside the database container instead:
+
+```bash
+docker compose exec -T db pg_dump -U "${POSTGRES_USER:-postgres}" -d rivulet --format=custom --no-owner --no-privileges > rivulet-backup.dump
 ```
 
 To overwrite an existing database instead, use `pg_restore --clean --if-exists --no-owner --no-privileges --dbname=... rivulet-backup.dump`.
