@@ -30,6 +30,7 @@ from datetime import (
     datetime,
     timezone,
 )
+from pathlib import Path
 from fastapi.responses import (
     HTMLResponse,
     PlainTextResponse,
@@ -89,6 +90,14 @@ from app.rendering import pygments_theme_css
 
 
 router = APIRouter()
+
+_PDF_FONT_PATH = Path(__file__).resolve().parent.parent / "static" / "vendor" / "dejavu" / "DejaVuSans.ttf"
+_PDF_FONT_FAMILY = "DejaVuSans"
+
+
+def _sanitize_pdf_text(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n").expandtabs(4)
+    return "".join(ch for ch in text if ch == "\n" or (ch >= " " and ch != "\x7f"))
 
 
 @router.post("/publish")
@@ -645,24 +654,38 @@ def export_pdf(slug: str, session: Session = Depends(get_session)):
         raise HTTPException(status_code=404, detail="Paste not found or expired")
     try:
         from fpdf import FPDF
+        from fpdf.errors import FPDFException
     except ImportError:
+        raise HTTPException(status_code=501, detail="PDF export not available")
+    if not _PDF_FONT_PATH.is_file():
         raise HTTPException(status_code=501, detail="PDF export not available")
 
     pdf = FPDF()
+    pdf.add_font(_PDF_FONT_FAMILY, fname=str(_PDF_FONT_PATH))
+    pdf.set_auto_page_break(auto=True, margin=15)
     pdf.add_page()
-    pdf.set_font("Courier", size=10)
+    pdf.set_font(_PDF_FONT_FAMILY, size=10)
 
-    title = paste.title or paste.slug
-    pdf.cell(text=f"{title}", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font("Courier", size=8)
+    title = _sanitize_pdf_text(paste.title or paste.slug).strip() or paste.slug
+    pdf.multi_cell(0, 5, text=title, align="L", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font(_PDF_FONT_FAMILY, size=8)
     meta = f"Created: {paste.created_at.strftime('%Y-%m-%d %H:%M') if paste.created_at else 'N/A'} | Views: {paste.view_count} | Syntax: {paste.syntax}"
-    pdf.cell(text=meta, new_x="LMARGIN", new_y="NEXT")
+    pdf.multi_cell(0, 4, text=_sanitize_pdf_text(meta), align="L", new_x="LMARGIN", new_y="NEXT")
     pdf.ln(5)
 
-    pdf.set_font("Courier", size=10)
-    pdf_lines = ["Encrypted content"] if paste.is_encrypted else paste.content.split("\n")
+    pdf.set_font(_PDF_FONT_FAMILY, size=10)
+    content = paste.content.replace("\r\n", "\n").replace("\r", "\n")
+    pdf_lines = ["Encrypted content"] if paste.is_encrypted else content.split("\n")
     for line in pdf_lines:
-        pdf.cell(text=line[:200], new_x="LMARGIN", new_y="NEXT")
+        text = _sanitize_pdf_text(line)
+        if not text:
+            pdf.ln(5)
+            continue
+        try:
+            pdf.multi_cell(0, 5, text=text, align="L", new_x="LMARGIN", new_y="NEXT", wrapmode="CHAR")
+        except FPDFException:
+            fallback = text.encode("ascii", errors="replace").decode("ascii")
+            pdf.multi_cell(0, 5, text=fallback, align="L", new_x="LMARGIN", new_y="NEXT", wrapmode="CHAR")
 
     pdf_bytes = bytes(pdf.output())
     filename = f"{paste.slug}.pdf"

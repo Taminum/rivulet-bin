@@ -3,11 +3,13 @@ from __future__ import annotations
 import base64
 import calendar
 import hmac
+import http.client
 import ipaddress
 import json
 import re
 import secrets
 import socket
+import ssl
 import time
 
 from app.auth import (
@@ -93,10 +95,9 @@ from sqlalchemy.orm import (
     joinedload,
     selectinload,
 )
-from urllib.parse import urlparse
-from urllib.request import (
-    Request as UrlRequest,
-    urlopen,
+from urllib.parse import (
+    urljoin,
+    urlparse,
 )
 
 
@@ -1660,60 +1661,197 @@ def _short_link_site_title(url: str) -> str | None:
         host = host[4:]
     return host[:120] or None
 
-def _fetch_short_link_page_title(url: str, parsed_url) -> str | None:
-    if not _is_safe_short_link_target(parsed_url):
-        return None
+_SHORT_LINK_FETCH_TIMEOUT = 3
+_SHORT_LINK_FETCH_MAX_BYTES = 65536
+_SHORT_LINK_MAX_REDIRECTS = 3
+_SHORT_LINK_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+_BLOCKED_IPV4_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "0.0.0.0/8",
+        "10.0.0.0/8",
+        "100.64.0.0/10",
+        "127.0.0.0/8",
+        "169.254.0.0/16",
+        "172.16.0.0/12",
+        "192.0.0.0/24",
+        "192.0.2.0/24",
+        "192.168.0.0/16",
+        "198.18.0.0/15",
+        "198.51.100.0/24",
+        "203.0.113.0/24",
+        "224.0.0.0/4",
+        "240.0.0.0/4",
+    )
+)
+_BLOCKED_IPV6_NETWORKS = tuple(
+    ipaddress.ip_network(cidr)
+    for cidr in (
+        "::/128",
+        "::1/128",
+        "::ffff:0:0/96",
+        "64:ff9b::/96",
+        "64:ff9b:1::/48",
+        "100::/64",
+        "2001::/32",
+        "2001:db8::/32",
+        "2002::/16",
+        "fc00::/7",
+        "fe80::/10",
+        "ff00::/8",
+    )
+)
 
-    try:
-        request = UrlRequest(
-            url,
-            headers={
-                "User-Agent": "RivuletBin/1.0 (+https://localhost)",
-                "Accept": "text/html,application/xhtml+xml",
-            },
-        )
-        with urlopen(request, timeout=3) as response:
+
+class _PinnedHTTPConnection(http.client.HTTPConnection):
+    def __init__(self, host, port, addresses, timeout):
+        super().__init__(host, port, timeout=timeout)
+        self._pinned_addresses = addresses
+        self._pinned_timeout = timeout
+
+    def connect(self):
+        self.sock = _connect_pinned_address(self._pinned_addresses, self.port, self._pinned_timeout)
+
+
+class _PinnedHTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, host, port, addresses, timeout):
+        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
+        self._pinned_addresses = addresses
+        self._pinned_timeout = timeout
+
+    def connect(self):
+        raw_socket = _connect_pinned_address(self._pinned_addresses, self.port, self._pinned_timeout)
+        try:
+            self.sock = self._context.wrap_socket(raw_socket, server_hostname=self.host)
+        except Exception:
+            raw_socket.close()
+            raise
+
+
+def _connect_pinned_address(addresses, port, timeout):
+    last_error = None
+    for family, raw_ip in addresses:
+        sock = socket.socket(family, socket.SOCK_STREAM)
+        sock.settimeout(timeout)
+        try:
+            if family == socket.AF_INET6:
+                sock.connect((raw_ip, port, 0, 0))
+            else:
+                sock.connect((raw_ip, port))
+            return sock
+        except OSError as exc:
+            last_error = exc
+            sock.close()
+    raise last_error or OSError("No pinned address available")
+
+def _fetch_short_link_page_title(url: str, parsed_url) -> str | None:
+    current_url = url
+    parsed = parsed_url
+    deadline = time.monotonic() + _SHORT_LINK_FETCH_TIMEOUT
+    for _hop in range(_SHORT_LINK_MAX_REDIRECTS + 1):
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            return None
+        if parsed.username is not None or parsed.password is not None:
+            return None
+        target = _resolve_short_link_target(parsed)
+        if target is None:
+            return None
+        hostname, port, addresses = target
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        connection_class = _PinnedHTTPSConnection if parsed.scheme == "https" else _PinnedHTTPConnection
+        connection = connection_class(hostname, port, addresses, remaining)
+        try:
+            request_path = parsed.path or "/"
+            if parsed.query:
+                request_path = f"{request_path}?{parsed.query}"
+            connection.request(
+                "GET",
+                request_path,
+                headers={
+                    "User-Agent": "RivuletBin/1.0 (+https://localhost)",
+                    "Accept": "text/html,application/xhtml+xml",
+                    "Connection": "close",
+                },
+            )
+            response = connection.getresponse()
+            if response.status in _SHORT_LINK_REDIRECT_STATUSES:
+                location = response.getheader("Location")
+                if not location:
+                    return None
+                current_url = urljoin(current_url, location.strip())
+                parsed = urlparse(current_url)
+                continue
+            if not 200 <= response.status < 300:
+                return None
             content_type = response.headers.get_content_type()
             if content_type not in {"text/html", "application/xhtml+xml"}:
                 return None
             charset = response.headers.get_content_charset() or "utf-8"
-            snippet = response.read(65536).decode(charset, errors="ignore")
-    except Exception:
-        return None
+            raw_body = response.read(_SHORT_LINK_FETCH_MAX_BYTES)
+            try:
+                snippet = raw_body.decode(charset, errors="ignore")
+            except LookupError:
+                snippet = raw_body.decode("utf-8", errors="ignore")
+        except Exception:
+            return None
+        finally:
+            connection.close()
+        parser = _HTMLTitleExtractor()
+        parser.feed(snippet)
+        return parser.title
+    return None
 
-    parser = _HTMLTitleExtractor()
-    parser.feed(snippet)
-    return parser.title
-
-def _is_safe_short_link_target(parsed_url) -> bool:
+def _resolve_short_link_target(parsed_url):
     hostname = parsed_url.hostname
     if not hostname:
-        return False
-
+        return None
     try:
-        resolved = socket.getaddrinfo(
-            hostname,
-            parsed_url.port or (443 if parsed_url.scheme == "https" else 80),
-            type=socket.SOCK_STREAM,
-        )
+        port = parsed_url.port or (443 if parsed_url.scheme == "https" else 80)
+    except ValueError:
+        return None
+    try:
+        resolved = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
     except OSError:
-        return False
+        return None
 
+    addresses = []
     for entry in resolved:
+        family = entry[0]
+        if family not in {socket.AF_INET, socket.AF_INET6}:
+            continue
         raw_ip = entry[4][0]
         try:
-            address = ipaddress.ip_address(raw_ip)
+            address = ipaddress.ip_address(raw_ip.split("%", 1)[0])
         except ValueError:
+            return None
+        if not _is_public_short_link_address(address):
+            return None
+        addresses.append((family, raw_ip))
+    if not addresses:
+        return None
+    return hostname, port, addresses
+
+def _is_public_short_link_address(address) -> bool:
+    if isinstance(address, ipaddress.IPv4Address):
+        if any(address in network for network in _BLOCKED_IPV4_NETWORKS):
             return False
-        if (
-            address.is_private
-            or address.is_loopback
-            or address.is_link_local
-            or address.is_multicast
-            or address.is_reserved
-            or address.is_unspecified
-        ):
+    else:
+        if address.ipv4_mapped is not None:
             return False
+        if any(address in network for network in _BLOCKED_IPV6_NETWORKS):
+            return False
+    if (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_multicast
+        or address.is_reserved
+        or address.is_unspecified
+        or not address.is_global
+    ):
+        return False
     return True
 
 class _HTMLTitleExtractor(HTMLParser):
