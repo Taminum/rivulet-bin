@@ -151,6 +151,7 @@ class _FakeResponse:
         self.status = status
         self.headers = _FakeHeaders(content_type=content_type, location=location)
         self._body = body
+        self._offset = 0
         self.read_amounts = []
 
     def getheader(self, name):
@@ -165,8 +166,12 @@ class _FakeResponse:
     def read1(self, amt=-1):
         self.read_amounts.append(amt)
         if amt is None or amt < 0:
-            return self._body
-        return self._body[:amt]
+            chunk = self._body[self._offset:]
+            self._offset = len(self._body)
+            return chunk
+        chunk = self._body[self._offset:self._offset + amt]
+        self._offset += len(chunk)
+        return chunk
 
 
 class _FakeConnection:
@@ -283,7 +288,7 @@ def test_fetch_limits_redirects_content_type_and_body_size(monkeypatch):
         is None
     )
 
-    large_body = b"<title>" + b"a" * 100000 + b"</title>"
+    large_body = b"<title>Big page</title>" + b"a" * 100000
     response = _FakeResponse(200, body=large_body)
     _install_fake_fetch(monkeypatch, [response])
     title = services._fetch_short_link_page_title(
@@ -292,8 +297,21 @@ def test_fetch_limits_redirects_content_type_and_body_size(monkeypatch):
     )
     assert sum(response.read_amounts) == services._SHORT_LINK_FETCH_MAX_BYTES
     assert all(0 < amount <= 8192 for amount in response.read_amounts)
-    assert title is not None
-    assert len(title) <= services._SHORT_LINK_FETCH_MAX_BYTES
+    assert title == "Big page"
+
+
+def test_fetch_extracts_title_without_closing_tag(monkeypatch):
+    _install_fake_fetch(
+        monkeypatch,
+        [_FakeResponse(200, body=b"<html><title>Unclosed title")],
+    )
+    assert (
+        services._fetch_short_link_page_title(
+            "https://public.example/start",
+            urlparse("https://public.example/start"),
+        )
+        == "Unclosed title"
+    )
 
 
 def test_fetch_unknown_charset_falls_back_to_utf8(monkeypatch):

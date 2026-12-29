@@ -2102,6 +2102,7 @@ def _fetch_short_link_page_title(url: str, parsed_url) -> str | None:
             connection.close()
         parser = _HTMLTitleExtractor()
         parser.feed(snippet)
+        parser.close()
         return parser.title
     return None
 

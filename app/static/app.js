@@ -1381,15 +1381,32 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
   const syntaxField = getAssociatedField(form, "syntax");
   const previewButtons = [...document.querySelectorAll("[data-preview-toggle]")];
   const csrfField = form.querySelector('input[name="csrf_token"]');
+  const encryptToggle = form.querySelector("[data-encrypt-toggle]");
 
   let previewTimer = null;
   let previewRequestId = 0;
   let previewAbort = null;
 
+  function isEncryptedContext() {
+    if (form.dataset.encrypted === "true") return true;
+    return Boolean(encryptToggle && encryptToggle.checked && !encryptToggle.disabled);
+  }
+
+  function renderLocalPreview(content) {
+    previewContent.textContent = content;
+  }
+
   async function updatePreview() {
     const content = textarea.value;
     const requestId = ++previewRequestId;
-    if (previewAbort) previewAbort.abort();
+    if (previewAbort) {
+      previewAbort.abort();
+      previewAbort = null;
+    }
+    if (isEncryptedContext()) {
+      renderLocalPreview(content);
+      return;
+    }
     previewAbort = new AbortController();
     const body = new URLSearchParams();
     body.set("content", content);
@@ -1409,7 +1426,7 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
       previewContent.innerHTML = html;
     } catch (error) {
       if (error?.name === "AbortError" || requestId !== previewRequestId) return;
-      previewContent.textContent = content;
+      renderLocalPreview(content);
     }
   }
 
@@ -1451,6 +1468,9 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
 
   modeField?.addEventListener("change", updatePreviewAvailability);
   syntaxField?.addEventListener("change", updatePreviewAvailability);
+  encryptToggle?.addEventListener("change", () => {
+    if (isEncryptedContext() && !previewPanel.hidden) updatePreview();
+  });
   updatePreviewAvailability();
 }
 
