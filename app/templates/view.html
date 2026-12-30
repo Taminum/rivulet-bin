@@ -1,88 +1,156 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_share %}
+
+{% block body_class %}screen-workbench{% endblock %}
+{% block app_class %}is-fixed{% endblock %}
+{% block main_class %}{% endblock %}
+
+{% set share_title = paste.title or paste.slug %}
+{% set share_sub = paste.slug ~ ' · ' ~ view_mode_label ~ ' · ' ~ t('visibility.' ~ visibility_value) %}
+{% set share_public_url = public_url %}
+{% set share_raw_url = share_raw_url | default(raw_url) %}
+{% set share_pdf_url = share_pdf_url | default(pdf_url) %}
+{% set share_edit_url = share_edit_url | default(edit_url) %}
+{% set share_has_raw = not paste.is_url %}
+{% set share_has_pdf = true %}
+{% set share_has_edit = can_edit %}
+{% set share_encrypted = paste.is_encrypted %}
+
+{% block topbar_crumb %}<b>{{ paste.title or paste.slug }}</b>{% endblock %}
+
+{% block topbar_actions %}
+<button type="button" class="btn sm desk" data-copy-source{% if paste.is_encrypted %} data-copy-encrypted="true"{% endif %}><span data-btn-label>{{ t("common.copy") }}</span></button>
+<a class="btn sm desk" href="{{ raw_url }}">{{ t("common.raw") }}</a>
+<a class="btn sm desk" href="{{ pdf_url }}">{{ t("common.pdf") }}</a>
+{% if can_edit %}
+<a class="btn sm desk" href="{{ changes_url }}">{{ t("common.changes") }}{% if revision_count %}<span class="btn-count">{{ revision_count }}</span>{% endif %}</a>
+<a class="btn sm desk" href="{{ edit_url }}">{{ t("common.edit") }}</a>
+{% endif %}
+<button type="button" class="btn sm primary keep" data-share-open data-share-title="{{ share_title }}" data-share-slug="{{ paste.slug }}" data-share-public-url="{{ share_public_url }}" data-share-raw-url="{{ share_raw_url }}" data-share-pdf-url="{{ share_pdf_url }}" data-share-edit-url="{{ share_edit_url }}" data-share-has-raw="{{ 'true' if share_has_raw else 'false' }}" data-share-has-pdf="true" data-share-has-edit="{{ 'true' if share_has_edit else 'false' }}" data-share-encrypted="{{ 'true' if paste.is_encrypted else 'false' }}" data-share-sub="{{ share_sub }}">{{ icon_share() }}<span class="btn-label">{{ t("common.share") }}</span></button>
+{% endblock %}
 
 {% block content %}
-<section class="page-titlebar">
-    <div>
-        <p class="eyebrow">{{ paste.view_mode|capitalize }}</p>
-        <h1>{{ paste.title or paste.slug }}</h1>
-        <p class="meta-line">
-            <span>{{ line_count }} lines</span>
-            <span>{{ content_length }} chars</span>
-            <span>{{ paste.view_count }} view{{ 's' if paste.view_count != 1 }}</span>
-            <span>Created {{ paste.created_at.strftime('%Y-%m-%d %H:%M') if paste.created_at else 'just now' }}</span>
-            {% if paste.updated_at and paste.updated_at != paste.created_at %}
-            <span>Updated {{ paste.updated_at.strftime('%Y-%m-%d %H:%M') }}</span>
-            {% endif %}
-            {% if paste.last_viewed_at %}
-            <span>Last viewed {{ paste.last_viewed_at.strftime('%Y-%m-%d %H:%M') }}</span>
-            {% endif %}
-            {% if expiry_text %}
-            <span>{{ expiry_text }}</span>
-            {% endif %}
-        </p>
-        {% if tags %}
-        <div class="tag-list page-tags">
-            {% for tag in tags %}
-            <span class="tag-pill">#{{ tag }}</span>
-            {% endfor %}
-        </div>
-        {% endif %}
-    </div>
-    <div class="view-actions">
-        <a class="button secondary" href="/raw/{{ paste.slug }}">Raw</a>
-        <a class="button secondary" href="/raw/{{ paste.slug }}/pdf">PDF</a>
-        <a class="button secondary" href="/search">Search</a>
-        {% if can_edit %}
-        <a class="button secondary" href="{{ changes_url }}">Changes</a>
-        <a class="button secondary" href="/edit/{{ paste.slug }}">Edit</a>
-        {% endif %}
-        <a class="button secondary" href="/">New paste</a>
-    </div>
-</section>
-
 {% if pygments_css %}<style>{{ pygments_css }}</style>{% endif %}
-<section class="surface surface-viewer">
-    {% if paste.is_encrypted %}
-    <div class="encrypted-block" id="encrypted-content" data-encrypted-view
-         data-missing-key-text="This paste is encrypted. Open it with the full link that includes the #key= fragment - without it the content cannot be decrypted."
-         data-bad-key-text="Decryption failed - the key in the link does not match this paste.">
-        <pre hidden data-encrypted-payload>{{ paste.content }}</pre>
-        <p class="encrypted-status" data-encrypted-status>Decrypting...</p>
-        <pre class="encrypted-plain" hidden data-encrypted-plain></pre>
-    </div>
-    {% elif rendered_markdown %}
-    <article class="prose markdown-body" data-paste-slug="{{ paste.slug }}" data-csrf-token="{{ csrf_token }}">{{ rendered_markdown }}</article>
-    {% else %}
-    <div class="code-view" data-view-syntax="{{ resolved_view_syntax }}">
-        {% for line in lines %}
-        <div class="code-line" id="L{{ line.number }}">
-            <a class="line-no" href="#L{{ line.number }}">{{ line.number }}</a>
-            <code class="line-code">{{ line.html }}</code>
+<div class="view-shell">
+    <div class="view-head">
+        <div class="view-head-main">
+            <h1>{{ paste.title or paste.slug }}</h1>
+            <div class="vmeta">
+                <span class="chip mono">{{ view_mode_label }}</span>
+                <span class="state" data-visibility="{{ visibility_value }}" title="{{ t('visibility.' ~ visibility_value ~ '_hint') }}"><i class="dot"></i>{{ t("visibility." ~ visibility_value) }}</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span>{{ t("common.lines_count", count=line_count) }}</span>
+                <span>{{ t("common.chars_count", count=content_length) }}</span>
+                <span>{{ t("common.views_count", count=paste.view_count) }}</span>
+                <span>{{ t("common.created_at", date=(paste.created_at.strftime('%Y-%m-%d %H:%M') if paste.created_at else t('common.just_now'))) }}</span>
+                {% if paste.updated_at and paste.updated_at != paste.created_at %}
+                <span>{{ t("common.updated_at", date=paste.updated_at.strftime('%Y-%m-%d %H:%M')) }}</span>
+                {% endif %}
+                {% if expiry_text %}<span class="state expiry-state">{{ expiry_text }}</span>{% endif %}
+                {% for tag in tags %}<span class="tag">#{{ tag }}</span>{% endfor %}
+            </div>
         </div>
-        {% endfor %}
+        <button type="button" class="btn sm ghost quiet-toggle" data-quiet-toggle aria-pressed="false">{{ t("view.quiet_mode") }} <kbd>F</kbd></button>
     </div>
+
+    <div class="view-body">
+        {% if unsafe_link %}
+        <div class="message error" role="alert">{{ t("error.unsafe_link") }}</div>
+        {% endif %}
+        {% if paste.is_encrypted %}
+        <div class="code-card encrypted-card">
+            <div class="code-bar">
+                <span class="l"><b>{{ paste.slug }}</b><span>{{ t("account.encrypted_preview") }}</span></span>
+                <span class="r"><span>{{ view_mode_label }}</span></span>
+            </div>
+            <div class="encrypted-block" id="encrypted-content" data-encrypted-view
+                 data-missing-key-text="{{ t('encrypted.missing_key_view') }}"
+                 data-bad-key-text="{{ t('encrypted.bad_key') }}">
+                <pre hidden data-encrypted-payload>{{ paste.content }}</pre>
+                <p class="encrypted-status" data-encrypted-status>{{ t("encrypted.decrypting") }}</p>
+                <pre class="encrypted-plain" hidden data-encrypted-plain></pre>
+            </div>
+        </div>
+        {% elif rendered_markdown %}
+        <div class="doc-card">
+            <article class="prose markdown-body" data-paste-slug="{{ paste.slug }}" data-csrf-token="{{ csrf_token }}"{% if edit_key %} data-edit-key="{{ edit_key }}"{% endif %}>{{ rendered_markdown }}</article>
+        </div>
+        <pre hidden data-copy-payload data-encoding="base64">{{ copy_payload_b64 }}</pre>
+        {% else %}
+        {% set ext_map = {'python': 'py', 'javascript': 'js', 'typescript': 'ts', 'json': 'json', 'yaml': 'yml', 'bash': 'sh', 'html': 'html', 'css': 'css', 'sql': 'sql', 'markdown': 'md', 'text': 'txt'} %}
+        {% set file_ext = ext_map.get(resolved_view_syntax, 'txt') %}
+        <div class="code-card">
+            <div class="code-bar">
+                <span class="l"><b>{{ paste.slug }}.{{ file_ext }}</b><span>{{ resolved_view_syntax | upper }}</span></span>
+                <span class="r">
+                    <button class="wrap-toggle" type="button" data-wrap-toggle aria-pressed="false">{{ t("view.wrap_label") }} <span class="on" data-wrap-label>{{ t("view.wrap_off") }}</span></button>
+                </span>
+            </div>
+            <div class="code-scroll">
+                <div class="code-view" data-view-syntax="{{ resolved_view_syntax }}">
+                    {% for line in lines %}
+                    <div class="code-line" id="L{{ line.number }}">
+                        <a class="line-no" href="#L{{ line.number }}">{{ line.number }}</a>
+                        <code class="line-code">{{ line.html }}</code>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+        <pre hidden data-copy-payload data-encoding="base64">{{ copy_payload_b64 }}</pre>
+        {% endif %}
+
+        {% if not paste.is_encrypted and paste.stickers %}
+        <section class="field-panel stickers-panel">
+            <p class="field-label">{{ t("sticker.panel_title") }}</p>
+            <div class="stickers-grid">
+                {% for sticker in paste.stickers %}
+                <div class="sticker-card">{{ sticker.text }}</div>
+                {% endfor %}
+            </div>
+        </section>
+        {% endif %}
+
+        {% if backlinks %}
+        <section class="field-panel backlinks-panel">
+            <p class="field-label">{{ t("view.backlinks_title") }}</p>
+            <ul class="backlinks-list">
+                {% for source in backlinks %}
+                <li><a href="/{{ source.slug }}">{{ source.title or source.slug }}</a></li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% endif %}
+    </div>
+</div>
+
+<button class="btn quiet-exit" type="button" data-quiet-toggle>{{ t("view.quiet_exit") }} <kbd>Esc</kbd></button>
+
+<div class="mobile-actions">
+    <button type="button" class="btn" data-copy-source{% if paste.is_encrypted %} data-copy-encrypted="true"{% endif %}>{{ t("common.copy") }}</button>
+    <a class="btn" href="{{ raw_url }}">{{ t("common.raw") }}</a>
+    <a class="btn" href="{{ pdf_url }}">{{ t("common.pdf") }}</a>
+    {% if can_edit %}
+    <a class="btn" href="{{ changes_url }}">{{ t("common.changes") }}</a>
+    <a class="btn" href="{{ edit_url }}">{{ t("common.edit") }}</a>
     {% endif %}
-</section>
+</div>
 
-{% if not paste.is_encrypted and paste.stickers %}
-<section class="surface stickers-panel">
-    <p class="eyebrow">{{ t("sticker.panel_title") }}</p>
-    <div class="stickers-grid">
-        {% for sticker in paste.stickers %}
-        <div class="sticker-card">{{ sticker.text }}</div>
-        {% endfor %}
-    </div>
-</section>
-{% endif %}
+{% include "_share_dialog.html" %}
+{% endblock %}
 
-{% if backlinks %}
-<section class="surface backlinks-panel">
-    <p class="eyebrow">Referenced by</p>
-    <ul class="backlinks-list">
-        {% for source in backlinks %}
-        <li><a href="/{{ source.slug }}">{{ source.title or source.slug }}</a></li>
-        {% endfor %}
-    </ul>
-</section>
-{% endif %}
+{% block statusbar_left %}
+<b>{{ view_mode_label }}</b>
+<span>{{ t("common.lines_count", count=line_count) }}</span>
+<span>{{ t("common.chars_count", count=content_length) }}</span>
+{% endblock %}
+
+{% block statusbar_center %}
+<span class="sans">{{ t("visibility." ~ visibility_value) }}{% if expiry_text %} · {{ expiry_text }}{% endif %}</span>
+{% endblock %}
+
+{% block statusbar_right %}
+<span class="sans">F — {{ t("view.shortcut_quiet") }}</span>
+<span>{{ t("status.utf8") }}</span>
+<span>{{ t("status.lf") }}</span>
 {% endblock %}

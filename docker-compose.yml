@@ -10,10 +10,24 @@ services:
       - --port
       - "15212"
       - --proxy-headers
+      - --forwarded-allow-ips
+      - ${FORWARDED_ALLOW_IPS:-127.0.0.1}
     env_file:
       - .env
+    environment:
+      ENVIRONMENT: production
+      SECRET_SALT: ${SECRET_SALT:?Set SECRET_SALT in .env to a random value (see README)}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      ENABLE_API_DOCS: ${ENABLE_API_DOCS:-0}
+      ENABLE_TITLE_FETCH: ${ENABLE_TITLE_FETCH:-1}
     ports:
       - "15212:15212"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:15212/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
     depends_on:
       db:
         condition: service_healthy

@@ -1,67 +1,92 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_warning, icon_external %}
+
+{% block body_class %}success-page{% endblock %}
+{% block topbar_crumb %}<b>{{ t("success.title") }}</b>{% endblock %}
 
 {% block content %}
-<section class="surface surface-narrow"{% if paste.is_encrypted %} data-success-encrypted{% endif %}>
-    <h1>{{ paste.title or paste.slug }}</h1>
-    <p class="mini-note">
-        {% if paste.is_url %}{{ t("success.short_link_ready") }}{% else %}{{ t("success.paste_saved") }}{% endif %}
-        {% if is_owned_by_current_user %} {{ t("success.attached_profile") }}{% endif %}
-        {% if expiry_text %} {{ expiry_text }}{% endif %}
-    </p>
+<section class="success-shell"{% if paste.is_encrypted %} data-success-encrypted data-success-slug="{{ paste.slug }}"{% endif %}>
+    <div class="success-head">
+        <p class="eyebrow">{{ t("success.eyebrow") }}</p>
+        <h1>{% if paste.is_url %}{{ t("success.heading_link") }}{% else %}{{ t("success.heading_paste") }}{% endif %}</h1>
+        <p class="success-copy">
+            {% if paste.is_url %}{{ t("success.short_link_ready") }}{% else %}{{ t("success.paste_saved") }}{% endif %}
+            {% if is_owned_by_current_user %} {{ t("success.attached_profile") }}{% endif %}
+        </p>
+        <div class="vmeta success-meta">
+            <span class="chip mono">{{ view_mode_label }}</span>
+            <span class="state" data-visibility="{{ visibility_value }}"><i class="dot"></i>{{ t("visibility." ~ visibility_value) }}</span>
+            {% if expiry_text %}<span class="state">{{ expiry_text }}</span>{% endif %}
+            {% for tag in tags %}<span class="tag">#{{ tag }}</span>{% endfor %}
+        </div>
+        <h2 class="sr-only">{{ paste.title or paste.slug }}</h2>
+        <p class="success-title">{{ paste.title or paste.slug }}</p>
+    </div>
+
     {% if paste.is_encrypted %}
-    <p class="message error">
-        This paste is encrypted. The links below include the decryption key after <code>#key=</code> -
-        it is shown once and never stored on the server. Save the full link now: it cannot be recovered.
-    </p>
-    {% endif %}
-    {% if tags %}
-    <div class="tag-list">
-        {% for tag in tags %}
-        <span class="tag-pill">#{{ tag }}</span>
-        {% endfor %}
+    <div class="message error encrypted-success" role="alert">
+        {{ t("encrypted.success_notice") }}
     </div>
+    <pre hidden data-encrypted-payload>{{ paste.content }}</pre>
     {% endif %}
 
-        <div class="link-stack">
-        <label>
-            <span>{{ t("success.public_url") }}</span>
-            <div class="inline-copy">
-                <input type="text" readonly value="{{ public_url }}">
-                <button type="button" class="button secondary" data-copy="{{ public_url }}">{{ t("common.copy") }}</button>
+    <div class="share-card surface">
+        <p class="field-label">{{ t("success.main_link") }}</p>
+        <div data-copy-feedback-scope>
+            <div class="share-main">
+                <div class="inline-copy share-main-copy">
+                    <input type="text" readonly value="{{ public_url }}" aria-label="{{ t('success.main_link') }}">
+                    <button type="button" class="btn primary" data-copy="{{ public_url }}"><span data-btn-label>{{ t("success.copy_link") }}</span></button>
+                </div>
             </div>
-        </label>
+            <div class="share-copied" data-share-copied aria-live="polite">{{ t("success.copied_state") }}</div>
+        </div>
 
-        {% if not paste.is_url %}
-        <label>
-            <span>{{ t("success.raw_url") }}</span>
-            <div class="inline-copy">
-                <input type="text" readonly value="{{ raw_url }}">
-                <button type="button" class="button secondary" data-copy="{{ raw_url }}">{{ t("common.copy") }}</button>
+        <div class="share-rows">
+            {% if not paste.is_url %}
+            <div class="share-row">
+                <div class="lab">
+                    <strong>{{ t("share.raw_title") }}</strong>
+                    <span>{{ t("share.raw_copy") }}</span>
+                </div>
+                <div class="inline-copy share-row-copy">
+                    <input type="text" readonly value="{{ raw_url }}" aria-label="{{ t('success.raw_url') }}">
+                    <button type="button" class="btn sm" data-copy="{{ raw_url }}"><span data-btn-label>{{ t("common.copy") }}</span></button>
+                </div>
             </div>
-        </label>
-        {% endif %}
+            {% endif %}
+            {% if show_edit %}
+            <div class="share-row">
+                <div class="lab">
+                    <strong>{{ t("success.edit_url") }}</strong>
+                    <span>{{ t("share.edit_copy") }}</span>
+                </div>
+                <div class="inline-copy share-row-copy">
+                    <input type="text" readonly value="{{ edit_url }}" aria-label="{{ t('success.edit_url') }}">
+                    <button type="button" class="btn sm" data-copy="{{ edit_url }}"><span data-btn-label>{{ t("common.copy") }}</span></button>
+                </div>
+            </div>
+            {% endif %}
+        </div>
 
         {% if show_edit %}
-        <label>
-            <span>{{ t("success.edit_url") }}</span>
-            <div class="inline-copy">
-                <input type="text" readonly value="{{ edit_url }}">
-                <button type="button" class="button secondary" data-copy="{{ edit_url }}">{{ t("common.copy") }}</button>
-            </div>
-        </label>
+        <div class="share-warn">
+            {{ icon_warning() }}
+            <span>{{ t("share.edit_warning") }}</span>
+        </div>
         {% endif %}
     </div>
 
-    <div class="form-actions">
-        <a class="button primary" href="/{{ paste.slug }}" data-encrypted-link>{{ t("common.open") }}</a>
+    <div class="success-actions">
+        <a class="btn primary" href="{{ view_url }}" data-encrypted-link>{{ t("common.open") }} {{ icon_external() }}</a>
         {% if show_edit %}
-        <a class="button secondary" href="{{ edit_url }}" data-encrypted-link>{{ t("common.edit") }}</a>
-        <a class="button secondary" href="{{ changes_url }}">{{ t("common.changes") }}</a>
+        <a class="btn" href="{{ edit_url }}" data-encrypted-link>{{ t("common.edit") }}</a>
+        <a class="btn" href="{{ changes_url }}">{{ t("common.changes") }}</a>
         {% endif %}
         {% if is_owned_by_current_user %}
-        <a class="button secondary" href="/account">{{ t("success.profile") }}</a>
+        <a class="btn" href="/account">{{ t("success.profile") }}</a>
         {% endif %}
-        <a class="button secondary" href="/">{{ t("success.new") }}</a>
+        <a class="btn ghost" href="/">{{ t("success.new") }}</a>
     </div>
 </section>
 {% endblock %}

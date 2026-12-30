@@ -4,12 +4,26 @@ import base64
 import hashlib
 import hmac
 import os
+import secrets
 import time
+from dataclasses import dataclass
 from urllib.parse import urlparse
 
 AUTH_COOKIE_NAME = "rivulet_session"
 SESSION_TTL_SECONDS = 60 * 60 * 24 * 30
 PASSWORD_ITERATIONS = 200_000
+
+def generate_session_epoch() -> str:
+    return secrets.token_hex(16)
+
+
+@dataclass(frozen=True)
+class SessionToken:
+    user_id: int
+    issued_at: int
+    session_version: int
+    session_epoch: str
+    nonce: str
 
 
 def hash_password(password: str) -> str:
@@ -40,27 +54,54 @@ def verify_password(password: str, password_hash: str) -> bool:
     return hmac.compare_digest(actual_hash, expected_hash)
 
 
-def create_session_token(user_id: int, secret_salt: str, issued_at: int | None = None) -> str:
+# Verified against unknown usernames so a missing account costs the same PBKDF2
+# work as a wrong password and does not reveal account existence by timing.
+DUMMY_PASSWORD_HASH = hash_password("rivulet-dummy-password-for-timing")
+
+
+def create_session_token(
+    user_id: int,
+    secret_salt: str,
+    *,
+    session_version: int = 0,
+    session_epoch: str = "",
+    issued_at: int | None = None,
+    nonce: str | None = None,
+) -> str:
     issued_at = issued_at or int(time.time())
-    payload = f"{user_id}:{issued_at}"
+    nonce = nonce or secrets.token_urlsafe(16)
+    payload = f"{user_id}:{issued_at}:{session_version}:{session_epoch}:{nonce}"
     signature = _sign_value(payload, secret_salt)
     encoded = base64.urlsafe_b64encode(f"{payload}:{signature}".encode("utf-8")).decode("utf-8")
     return encoded.rstrip("=")
 
 
-def read_session_token(token: str | None, secret_salt: str) -> int | None:
+def read_session_token(token: str | None, secret_salt: str) -> SessionToken | None:
     if not token:
         return None
 
     try:
         decoded = _urlsafe_b64decode(token).decode("utf-8")
-        user_id_value, issued_at_value, signature = decoded.split(":", maxsplit=2)
+        (
+            user_id_value,
+            issued_at_value,
+            session_version_value,
+            session_epoch,
+            nonce,
+            signature,
+        ) = decoded.split(":", maxsplit=5)
         user_id = int(user_id_value)
         issued_at = int(issued_at_value)
+        session_version = int(session_version_value)
     except (TypeError, ValueError):
         return None
 
-    payload = f"{user_id}:{issued_at}"
+    if not session_epoch or len(session_epoch) > 128:
+        return None
+    if not nonce or len(nonce) > 128:
+        return None
+
+    payload = f"{user_id}:{issued_at}:{session_version}:{session_epoch}:{nonce}"
     expected_signature = _sign_value(payload, secret_salt)
     if not hmac.compare_digest(signature, expected_signature):
         return None
@@ -68,7 +109,13 @@ def read_session_token(token: str | None, secret_salt: str) -> int | None:
     if issued_at + SESSION_TTL_SECONDS < int(time.time()):
         return None
 
-    return user_id
+    return SessionToken(
+        user_id=user_id,
+        issued_at=issued_at,
+        session_version=session_version,
+        session_epoch=session_epoch,
+        nonce=nonce,
+    )
 
 
 def normalize_next_path(next_path: str | None, fallback: str = "/account") -> str:

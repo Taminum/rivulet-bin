@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, false, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.database import Base
+from app.auth import generate_session_epoch
+from app.db_base import Base
 
 
 class User(Base):
@@ -14,6 +15,8 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     username: Mapped[str] = mapped_column(String(32), unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    session_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    session_epoch: Mapped[str] = mapped_column(String(64), default=generate_session_epoch, nullable=False)
     preferred_language: Mapped[str] = mapped_column(String(5), default="en")
     theme_preference: Mapped[str] = mapped_column(String(16), default="dark")
     pygments_theme: Mapped[str] = mapped_column(String(40), default="rivulet")
@@ -62,8 +65,9 @@ class Paste(Base):
     content: Mapped[str] = mapped_column(Text())
     syntax: Mapped[str] = mapped_column(String(40), default="auto")
     view_mode: Mapped[str] = mapped_column(String(20), default="code")
-    is_url: Mapped[bool] = mapped_column(Boolean, default=False)
-    is_encrypted: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_url: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    is_encrypted: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    visibility: Mapped[str] = mapped_column(String(16), default="unlisted", server_default="unlisted", index=True)
     edit_key: Mapped[str] = mapped_column(String(64), index=True)
     view_count: Mapped[int] = mapped_column(Integer, default=0)
     last_viewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

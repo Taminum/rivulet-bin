@@ -1,52 +1,68 @@
 {% extends "base.html" %}
+{% from "_icons.html" import brand_mark %}
+
+{% block body_class %}auth-page{% endblock %}
+{% block topbar_crumb %}<b>{{ title }}</b>{% endblock %}
 
 {% block content %}
-<section class="surface surface-narrow auth-shell">
-    <p class="eyebrow">{{ t("auth.register_eyebrow") if auth_mode == "register" else t("auth.login_eyebrow") }}</p>
-    <h1>{{ t("auth.register_title") if auth_mode == "register" else t("auth.login_title") }}</h1>
-    <p class="mini-note">
-        {% if auth_mode == "register" %}
-        {{ t("auth.register_copy") }}
-        {% else %}
-        {{ t("auth.login_copy") }}
-        {% endif %}
-    </p>
-
-    {% if error %}
-    <div class="message error">{{ error }}</div>
-    {% endif %}
-
-    <form class="auth-form" method="post" action="/{{ auth_mode }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <input type="hidden" name="next_path" value="{{ next_path }}">
-
-        <label class="auth-field">
-            <span>{{ t("auth.username") }}</span>
-            <input type="text" name="username" maxlength="32" value="{{ form_values.username }}" placeholder="{{ t('auth.username_placeholder') }}" autocomplete="username" required>
-        </label>
-
-        <label class="auth-field">
-            <span>{{ t("auth.password") }}</span>
-            <input type="password" name="password" minlength="8" placeholder="{{ t('auth.password_placeholder') }}" autocomplete="{% if auth_mode == 'register' %}new-password{% else %}current-password{% endif %}" required>
-        </label>
-
-        {% if auth_mode == "register" %}
-        <label class="auth-field">
-            <span>{{ t("auth.confirm_password") }}</span>
-            <input type="password" name="confirm_password" minlength="8" placeholder="{{ t('auth.confirm_password_placeholder') }}" autocomplete="new-password" required>
-        </label>
-        {% endif %}
-
-        <div class="form-actions">
-            <button type="submit" class="button primary">
-                {% if auth_mode == "register" %}{{ t("auth.create_account") }}{% else %}{{ t("auth.sign_in") }}{% endif %}
-            </button>
-            {% if auth_mode == "register" %}
-            <a class="button secondary" href="/login{% if next_path %}?next={{ next_path }}{% endif %}">{{ t("auth.already_have_account") }}</a>
-            {% else %}
-            <a class="button secondary" href="/register{% if next_path %}?next={{ next_path }}{% endif %}">{{ t("auth.create_account_link") }}</a>
-            {% endif %}
+<section class="auth-shell">
+    <div class="auth-card surface">
+        <div class="auth-head">
+            <span class="auth-mark" aria-hidden="true">{{ brand_mark() }}</span>
+            <div>
+                <p class="eyebrow">{{ t("auth.register_eyebrow") if auth_mode == "register" else t("auth.login_eyebrow") }}</p>
+                <h1>{{ t("auth.register_title") if auth_mode == "register" else t("auth.login_title") }}</h1>
+            </div>
         </div>
-    </form>
+        <p class="mini-note">
+            {% if auth_mode == "register" %}
+            {{ t("auth.register_copy") }}
+            {% else %}
+            {{ t("auth.login_copy") }}
+            {% endif %}
+        </p>
+
+        {% if error %}
+        <div class="message error" role="alert">{{ error }}</div>
+        {% endif %}
+
+        <form class="auth-form" method="post" action="/{{ auth_mode }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <input type="hidden" name="next_path" value="{{ next_path }}">
+
+            <label class="auth-field">
+                <span>{{ t("auth.username") }}</span>
+                <input type="text" name="username" maxlength="32" value="{{ form_values.username }}" placeholder="{{ t('auth.username_placeholder') }}" autocomplete="username" required>
+            </label>
+
+            <label class="auth-field">
+                <span>{{ t("auth.password") }}</span>
+                <input type="password" name="password" minlength="8" placeholder="{{ t('auth.password_placeholder') }}" autocomplete="{% if auth_mode == 'register' %}new-password{% else %}current-password{% endif %}" required>
+            </label>
+
+            {% if auth_mode == "register" %}
+            <label class="auth-field">
+                <span>{{ t("auth.confirm_password") }}</span>
+                <input type="password" name="confirm_password" minlength="8" placeholder="{{ t('auth.confirm_password_placeholder') }}" autocomplete="new-password" required>
+            </label>
+            {% endif %}
+
+            <div class="form-actions auth-actions">
+                <button type="submit" class="btn primary">
+                    {% if auth_mode == "register" %}{{ t("auth.create_account") }}{% else %}{{ t("auth.sign_in") }}{% endif %}
+                </button>
+                {% if auth_mode == "register" %}
+                <a class="btn ghost" href="/login{% if next_path %}?next={{ next_path }}{% endif %}">{{ t("auth.already_have_account") }}</a>
+                {% else %}
+                <a class="btn ghost" href="/register{% if next_path %}?next={{ next_path }}{% endif %}">{{ t("auth.create_account_link") }}</a>
+                {% endif %}
+            </div>
+        </form>
+    </div>
+    <aside class="auth-aside">
+        <p class="eyebrow">{{ site_name }}</p>
+        <p class="auth-aside-copy">{{ tagline }}</p>
+        <p class="auth-aside-copy">{{ t("auth.register_copy") if auth_mode == "login" else t("auth.login_copy") }}</p>
+    </aside>
 </section>
 {% endblock %}
