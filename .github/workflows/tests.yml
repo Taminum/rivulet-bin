@@ -271,7 +271,7 @@ jobs:
           images: ghcr.io/taminum/rivulet-bin
           labels: |
             org.opencontainers.image.title=Rivulet Bin
-            org.opencontainers.image.description=Self-hosted pastebin and link shortener inspired by dogbin and log.rw.
+            org.opencontainers.image.description=Self-hosted pastebin, Markdown notebook, link shortener and team workspace — FastAPI, SQLite/PostgreSQL, PWA, zero-knowledge pastes, Docker Compose.
             org.opencontainers.image.source=https://github.com/Taminum/rivulet-bin
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}

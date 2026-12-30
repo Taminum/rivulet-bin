@@ -2,13 +2,33 @@
   <img src="docs/logo.svg" alt="Rivulet Bin" width="420">
 </p>
 
-Self-hosted pastebin, Markdown notebook, link shortener and small collaboration workspace inspired by projects like dogbin and its forks. One FastAPI application, server-rendered Jinja2 pages, a local CodeMirror editor and a SQLite or PostgreSQL database; no CDN, telemetry or external service is required.
+Rivulet Bin is a self-hosted pastebin, Markdown notebook, link shortener and team workspace in one FastAPI application. After the RIVU-04 revitalization it is more than a paste page: it is a private workspace for code, documents, short links, bookmarks and notes, built with server-rendered Jinja2 pages, a local CodeMirror editor and a SQLite or PostgreSQL database — with no CDN, telemetry or external service required.
+
+What makes it different:
+
+- **Share deliberately** — `unlisted` by default (link-only, never listed in public search), explicit `public` (searchable) or `private` (owner and collaborators only). One-time and view-limited pastes (`burn`, 10/100 views, 1h/1d/1w/1m expiry) show an “Open material” confirmation page, consume a view atomically and grant a short-lived signed reveal for raw/PDF.
+- **Encrypt in the browser** — zero-knowledge AES-GCM-256 pastes whose `#key=` fragment never reaches the server; views, previews, exports, revisions and logs see ciphertext only.
+- **Keep documents alive** — secret edit links, owner/collaborator roles, revision snapshots with side-by-side diffs, checklists that record revisions, `[[wiki links]]` with backlinks, stickers and a private account workspace with versioned JSON import/export.
+- **Run it anywhere** — one FastAPI app with SQLite locally or PostgreSQL 16 in Docker Compose, Alembic migrations, a non-root container with healthchecks, a multi-arch (`linux/amd64`, `linux/arm64`) GHCR image, PWA shell, EN/RU UI, dark/light/auto themes and Classic (default) / Workbench palettes.
+
+## Screenshots
+
+Captured from `main` at `8292509` with synthetic demo data; routes, viewports, themes and per-frame descriptions are listed in [`docs/screenshots/manifest.json`](docs/screenshots/manifest.json).
+
+| | |
+| --- | --- |
+| ![Home — Classic light](docs/screenshots/01-home-classic-light.png) **Home / publish editor** — Classic light with a demo Markdown draft | ![Paste view — Markdown](docs/screenshots/02-view-markdown-classic-light.png) **Paste view** — checklist, code block, wiki links and stickers |
+| ![Editor with live preview](docs/screenshots/03-edit-live-preview-classic-light.png) **Editor** — source with live server-sanitized Markdown preview | ![Account workspace](docs/screenshots/04-account-workspace-classic-light.png) **Account workspace** — Saved, Shared, Bookmarks, Notes, Short links, Settings |
+| ![Revision diff](docs/screenshots/05-revisions-diff-classic-light.png) **Revisions** — side-by-side split diff with change statistics | ![One-time link confirmation](docs/screenshots/06-confirm-burn-classic-light.png) **One-time link** — confirmation before a view is consumed |
+| ![Public search](docs/screenshots/07-search-classic-light.png) **Search** — public pastes only | ![Mobile view](docs/screenshots/08-view-mobile-classic-light.png) **Mobile** — 390×844 paste view with bottom action bar |
+| ![Home — Classic dark](docs/screenshots/09-home-classic-dark.png) **Classic dark** — home in the dark theme | ![Home — Workbench light](docs/screenshots/10-home-workbench-light.png) **Workbench light** — alternative warm-orange palette |
+| ![Home — Russian UI](docs/screenshots/11-home-ru-classic-light.png) **Русский интерфейс** — home in Russian | ![One-time link in Russian](docs/screenshots/12-confirm-burn-ru-classic-light.png) **Русский интерфейс** — localized confirmation and tagline |
 
 ## Features
 
 - **Code, text, Markdown and short links** — 60+ syntax choices with server-side validation (Python AST, JSON Schema, YAML, SQL, tree-sitter for JS/TS/Bash/HTML/CSS), Pygments highlighting, syntax auto-detection and a local CodeMirror editor with live server-sanitized Markdown preview.
 - **Short links** — URL publishing with optional bounded `<title>` fetching (`ENABLE_TITLE_FETCH`), validated to `http`/`https` only, SSRF-hardened (public IP pinning, redirect revalidation, 3 s / 64 KiB limits) and non-blocking for publication.
-- **Visibility and lifetime** — `unlisted` by default (direct link only, not in public search), explicit `public` (listed in `/search`), `private` (owner/collaborators only); never, burn-after-read, 10/100 views, and 1h/1d/1w/1m expiry. One-time and view-limited pastes show an “Open material” confirmation before a view is atomically consumed.
+- **Visibility and lifetime** — `unlisted` by default (direct link only, not in public search), explicit `public` (listed in `/search`), `private` (owner/collaborators only); never, burn-after-read, 10/100 views, and 1h/1d/1w/1m expiry. One-time and view-limited pastes show an “Open material” confirmation before a view is atomically consumed, followed by a short-lived signed reveal grant for raw/PDF.
 - **Raw and PDF** — `/raw/{slug}` and `/raw/{slug}/pdf` with the same access/expiry policy; PDF uses the bundled DejaVu Sans Unicode font, wraps long lines, paginates and handles Cyrillic/Unicode without external fonts.
 - **Editing, history and collaboration** — secret edit links, owner/collaborator roles, revisions with snapshots and two-column diff, checklist toggling that records a revision, wiki links `[[slug]]` / `[[slug|label]]` with backlinks (outside code blocks), and stickers.
 - **Private account workspace** — Saved, Shared, Bookmarks, Notes, Short links and Settings; SQL-backed filters, search, tags, calendar and pagination (24 items per page).
@@ -16,7 +36,7 @@ Self-hosted pastebin, Markdown notebook, link shortener and small collaboration 
 - **Zero-knowledge encrypted pastes** — AES-GCM-256 in the browser; the key stays in the URL `#key=` fragment and never reaches the server. Save is disabled until decryption succeeds and a missing/wrong key never overwrites ciphertext.
 - **Bilingual UI and themes** — English/Russian catalogs with parity checks, dark/light/auto themes, two palettes — Classic (default, original graphite/indigo palette and owl logo) and Workbench (warm orange B.2 palette) — switchable from the command palette or account settings, and selectable Pygments code themes.
 - **Safe PWA shell** — installable manifest with PNG icons, service worker scoped to `/` that caches only versioned static assets and never caches private pages or pastes; no full offline mode is claimed.
-- **Self-hosting** — SQLite locally or PostgreSQL 16 in Docker Compose; Alembic migrations, non-root container, healthchecks, multi-arch GHCR image.
+- **Self-hosting** — SQLite locally or PostgreSQL 16 in Docker Compose; Alembic migrations, non-root container, healthchecks, multi-arch (`linux/amd64`, `linux/arm64`) GHCR image (`ghcr.io/taminum/rivulet-bin:latest`).
 
 ## Requirements
 
@@ -26,7 +46,7 @@ Self-hosted pastebin, Markdown notebook, link shortener and small collaboration 
 
 ## Quick Install (Docker Compose)
 
-The project publishes a ready-to-run multi-arch image to GHCR (`ghcr.io/taminum/rivulet-bin:latest`). Docker Compose requires a `.env` file:
+The project publishes a ready-to-run multi-arch image to GHCR (`ghcr.io/taminum/rivulet-bin:latest`, an OCI index for `linux/amd64` and `linux/arm64`). Docker Compose requires a `.env` file:
 
 ```bash
 cp .env.example .env
@@ -39,14 +59,19 @@ Put the generated value in `SECRET_SALT`, set a unique `POSTGRES_PASSWORD` (and 
 docker compose up -d
 ```
 
-Compose sets `ENVIRONMENT=production`. If `SECRET_SALT` is empty, Compose refuses to start; if it is a known placeholder such as `change-me-in-production` or `change-me-before-production`, the app fails closed at startup. The app container waits for the PostgreSQL healthcheck, runs `alembic upgrade head` in `docker-entrypoint.sh`, then starts Uvicorn. Both services have healthchecks (`/healthz` for the app); check readiness with:
+The stack has two services:
+
+- **`app`** pulls `ghcr.io/taminum/rivulet-bin:latest`, publishes `15212:15212`, reads `.env` via `env_file` and sets `ENVIRONMENT=production`, `ENABLE_API_DOCS=0` (override with `ENABLE_API_DOCS=1`), `ENABLE_TITLE_FETCH=1` and `FORWARDED_ALLOW_IPS` (default `127.0.0.1`) for Uvicorn `--proxy-headers`. If `SECRET_SALT` is empty, Compose refuses to start (`${SECRET_SALT:?}`); if it is a known placeholder such as `change-me-in-production` or `change-me-before-production`, the app fails closed at startup. Its healthcheck probes `http://127.0.0.1:15212/healthz` via Python’s `urllib`.
+- **`db`** runs `postgres:16-alpine` with `POSTGRES_DB=rivulet`, `POSTGRES_USER`/`POSTGRES_PASSWORD` from `.env`, a named `postgres_data` volume and a `pg_isready` healthcheck. `app` waits for it with `depends_on: condition: service_healthy`; both services use `restart: unless-stopped`.
+
+The app image’s entrypoint (`docker-entrypoint.sh`) runs `python -m alembic upgrade head` before Uvicorn starts. Check readiness with:
 
 ```bash
 docker compose ps
 curl -fsS http://localhost:15212/healthz
 ```
 
-Open [http://localhost:15212](http://localhost:15212).
+Open [http://localhost:15212](http://localhost:15212). To build the image locally from the checked-out source instead of pulling GHCR, use the dev overlay described under [Docker Compose and Building From Source](#docker-compose-and-building-from-source).
 
 ## Configuration
 
@@ -99,7 +124,7 @@ uv pip compile requirements-dev.in --generate-hashes --universal --python-versio
 - Replaced unmaintained libraries: `bleach` → `nh3` for server-side HTML sanitization (same tag/attribute/URL allow-lists, plus removal of `<script>`/`<style>` content) and `tree_sitter_languages` → `tree-sitter-language-pack` + `tree-sitter` for JS/TS/Bash/HTML/CSS validation. Both replacements are covered by the existing Markdown/security and syntax-detection tests.
 - **Dependency audit:** run `python -m pip_audit -r requirements.txt` (and `-r requirements-dev.txt`). At the time of the RIVU-04 P2 audit the only remaining advisory is `pillow==13.0.0` / `CVE-2026-137940` (no fixed release published yet; `fpdf2` requires Pillow). The application only generates text PDFs and never calls Pillow `ImageMath` or processes untrusted images, so the affected code path is not reachable here; the dependency is pinned and CI reports the advisory non-blockingly until an upstream fix is available. `bleach` and `tree_sitter_languages` no longer appear in the locks.
 - **Linting:** `ruff` is configured in `pyproject.toml` (`E4/E7/E9/F/W/B`, `B008` ignored for FastAPI dependency defaults). Run `ruff check app tests scripts migrations`; the CI runs it before Docker builds.
-- **Vendored frontend assets:** CodeMirror 5 (MIT), marked 15.0.7 (MIT), Inter (SIL OFL 1.1) and DejaVu Sans (Bitstream Vera/DejaVu) all ship license files under `app/static/vendor/`; see `app/static/vendor/README.md`. The project's own license is intentionally not assigned by the engineering team; the repository owner decides it.
+- **Vendored frontend assets:** CodeMirror 5 (MIT), Inter (SIL OFL 1.1) and DejaVu Sans (Bitstream Vera/DejaVu) ship under `app/static/vendor/`; Markdown is rendered server-side, so no client-side Markdown bundle is shipped (only `marked`’s MIT license file is kept for attribution). See `app/static/vendor/README.md`. The project's own license is intentionally not assigned by the engineering team; the repository owner decides it.
 
 ## Materials: Visibility, Expiry, Raw and PDF
 
@@ -271,7 +296,9 @@ Create `.env` from `.env.example` and fill in `SECRET_SALT` and `POSTGRES_PASSWO
 docker compose up -d
 ```
 
-This uses the published image from GHCR. To build the image locally from the checked-out source:
+This uses the published multi-arch image from GHCR (`ghcr.io/taminum/rivulet-bin:latest`). The `docker` CI job builds `linux/amd64` and `linux/arm64` and pushes `latest` plus a `sha-<short>` tag on pushes to `main`, and the version tag on `v*` tags; pull requests build without pushing.
+
+`docker-compose.dev.yml` is a small overlay for local builds: it adds `build: .` (the repository root as build context) and overrides the image to `rivulet-bin:local` while keeping the rest of the stack unchanged. Combine it with the base file:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
