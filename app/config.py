@@ -39,6 +39,7 @@ SYSTEM_RESERVED_SLUGS = frozenset(
         "about",
         "account",
         "api",
+        "detect-syntax",
         "docs",
         "edit",
         "healthz",
@@ -64,7 +65,7 @@ SYSTEM_RESERVED_SLUGS = frozenset(
 @dataclass(frozen=True)
 class Settings:
     site_name: str
-    tagline: str
+    tagline: str | None
     database_url: str
     secret_salt: str
     max_content_size: int
@@ -138,13 +139,12 @@ def get_settings() -> Settings:
     enable_title_fetch_override = _parse_bool_env(os.getenv("ENABLE_TITLE_FETCH"), "ENABLE_TITLE_FETCH")
     enable_title_fetch = True if enable_title_fetch_override is None else enable_title_fetch_override
     public_base_url = _normalize_public_base_url(os.getenv("PUBLIC_BASE_URL"))
+    raw_tagline = os.getenv("SITE_TAGLINE")
+    tagline = raw_tagline if raw_tagline is not None and raw_tagline.strip() else None
 
     return Settings(
         site_name=os.getenv("SITE_NAME", "Rivulet Bin"),
-        tagline=os.getenv(
-            "SITE_TAGLINE",
-            "Create pastes, publish notes, and shorten links without the clutter.",
-        ),
+        tagline=tagline,
         database_url=os.getenv("DATABASE_URL", "sqlite:///./pastebin.db"),
         secret_salt=secret_salt,
         max_content_size=int(os.getenv("MAX_CONTENT_SIZE", "200000")),

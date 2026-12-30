@@ -63,7 +63,7 @@ All settings are environment variables; `.env.example` is a safe template with p
 | `ENABLE_TITLE_FETCH` | `1` | `0` disables outbound `<title>` requests for new short links; links still publish and fall back to the host name. |
 | `MAX_CONTENT_SIZE` | `200000` | Maximum characters of paste/note content (also enforced for imported content and revisions). |
 | `SITE_NAME` | `Rivulet Bin` | Branding shown in the UI. |
-| `SITE_TAGLINE` | built-in default | Branding/meta description. |
+| `SITE_TAGLINE` | built-in localized default (EN/RU) | Branding/meta description; set to override the localized default. |
 | `POSTGRES_USER` / `POSTGRES_PASSWORD` | from `.env` | Required by the Compose database service; use a unique password. |
 
 Rate limits are in-memory per process, so run a **single Uvicorn worker** (the Dockerfile and Compose do). The full cookie/session policy, rights matrix, rate-limit table and title-fetch rules are in [docs/security.md](docs/security.md).

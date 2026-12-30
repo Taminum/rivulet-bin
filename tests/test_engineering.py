@@ -62,6 +62,12 @@ print('ok')
     assert result.stdout.strip().splitlines()[-1] == "ok"
 
 
+def test_unused_marked_bundle_is_removed():
+    marked = paths.STATIC_DIRECTORY / "vendor" / "marked"
+    assert not (marked / "marked.min.js").exists()
+    assert (marked / "LICENSE.md").is_file()
+
+
 def test_vendor_license_files_are_present():
     vendor = paths.STATIC_DIRECTORY / "vendor"
     for relative in (

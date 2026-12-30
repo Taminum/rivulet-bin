@@ -181,7 +181,7 @@ def _base_context(request: Request, settings: Settings, current_user: User | Non
     return {
         "request": request,
         "site_name": settings.site_name,
-        "tagline": settings.tagline,
+        "tagline": settings.tagline or translate(language, "site.tagline"),
         "asset_version": ASSET_VERSION,
         "current_user": current_user,
         "current_language": language,

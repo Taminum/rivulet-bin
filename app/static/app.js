@@ -1646,6 +1646,7 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
   const syntaxField = getAssociatedField(form, "syntax");
   const previewButtons = [...document.querySelectorAll("[data-preview-toggle]")];
   const csrfField = form.querySelector('input[name="csrf_token"]');
+  const keyField = form.querySelector('input[name="key"]');
   const encryptToggle = form.querySelector("[data-encrypt-toggle]");
   const editor = form._rivuletEditor || null;
 
@@ -1692,6 +1693,7 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
     const body = new URLSearchParams();
     body.set("content", content);
     body.set("csrf_token", csrfField?.value || "");
+    if (keyField?.value) body.set("key", keyField.value);
     try {
       const response = await fetch("/preview", {
         method: "POST",
@@ -1707,7 +1709,7 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
         renderLocalPreview(content);
         return;
       }
-      // The server sanitizes this HTML with the same bleach pipeline as paste views.
+      // The server sanitizes this HTML with the same markdown + nh3 pipeline as paste views.
       previewContent.innerHTML = html;
     } catch (error) {
       if (error?.name === "AbortError" || requestId !== previewRequestId || controller.signal.aborted) return;

@@ -16,6 +16,7 @@ TRANSLATIONS: dict[str, dict[str, str]] = {
 TRANSLATIONS["en"].update(
     {
         "site.about": "About",
+        "site.tagline": "Create pastes, publish notes, and shorten links without the clutter.",
         "site.login": "Login",
         "site.register": "Register",
         "site.logout": "Log out",
@@ -357,6 +358,7 @@ TRANSLATIONS["en"].update(
 TRANSLATIONS["ru"].update(
     {
         "site.about": "О проекте",
+        "site.tagline": "Создавайте документы, заметки и короткие ссылки без лишнего шума.",
         "site.login": "Войти",
         "site.register": "Регистрация",
         "site.logout": "Выйти",
