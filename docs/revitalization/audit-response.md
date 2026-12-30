@@ -2,7 +2,7 @@
 
 **Объект аудита:** `origin/revitalization` на `9fce4644c2cac8a9fd44779992f554d286df1a9e` (PR #21, Classic default / Workbench), база — `main` `f2acec5`. Вердикт аудита: **условный APPROVE** — закрыть §4.1–§4.2, задокументировать §4.3, принять решения по §5.
 
-**Финальное состояние:** `5a67ac76f0819341243c3abd79036b1b2aee1f40` — merge commit PR #23 (RIVU-22: закрытие замечаний аудита §4.1/§4.2, косметика §4.3, повторная проверка Pillow CVE; код идентичен `d6b818218c0b5cc2f9e24403c457e03763ac61f3`), поверх PR #22 (`e419aa656c36d37fdba411508ffb17dc1cfd4f04`, docs `existing-db-rehearsal.md`) и PR #21 (`9fce464`). Поверх — docs-only синхронизация документации: PR синхронизации документации (RIVU-24, ветка `capy/final-sync`); актуальная голова ветки — PR #5 `headRefOid`.
+**Финальное состояние:** `5a67ac76f0819341243c3abd79036b1b2aee1f40` — merge commit PR #23 (RIVU-22: закрытие замечаний аудита §4.1/§4.2, косметика §4.3, повторная проверка Pillow CVE; код идентичен `d6b818218c0b5cc2f9e24403c457e03763ac61f3`), поверх PR #22 (`e419aa656c36d37fdba411508ffb17dc1cfd4f04`, docs `existing-db-rehearsal.md`) и PR #21 (`9fce464`). Поверх — docs-only PR #24 (синхронизация RIVU-24, ветка `capy/final-sync`); актуальная голова ветки — PR #5 `headRefOid`.
 
 **Дата ответа:** 2026-12-30.  
 **Пакет документов:** [handoff.md](handoff.md), [closure-matrix.md](closure-matrix.md), [decisions.md](decisions.md), [existing-db-rehearsal.md](existing-db-rehearsal.md), [plan.md](plan.md).
@@ -34,7 +34,7 @@
 
 ### §4.1-2. Рассинхрон шапок `handoff.md` и `closure-matrix.md`
 
-- **Изменено (этот docs-only PR):** в шапках `handoff.md`, `closure-matrix.md` и блоке «Фактическое состояние» `plan.md` зафиксированы финальный содержательный SHA `5a67ac76f0819341243c3abd79036b1b2aee1f40` (merge PR #23), PR #22 (`e419aa6`) и PR #21 (`9fce464`), дата 2026-12-30, пометка о docs-синхронизации поверх: PR синхронизации документации (RIVU-24, ветка `capy/final-sync`); актуальная голова ветки = PR #5 `headRefOid`.
+- **Изменено (этот docs-only PR):** в шапках `handoff.md`, `closure-matrix.md` и блоке «Фактическое состояние» `plan.md` зафиксированы финальный содержательный SHA `5a67ac76f0819341243c3abd79036b1b2aee1f40` (merge PR #23), PR #22 (`e419aa6`) и PR #21 (`9fce464`), дата 2026-12-30, пометка о docs-синхронизации поверх: PR #24 (docs-only синхронизация RIVU-24, ветка `capy/final-sync`); актуальная голова ветки = PR #5 `headRefOid`.
 - **Цифры сверены с CI и локальным прогоном:** pytest SQLite **374 passed, 3 skipped** (CI 36.37 с; локально 84.41 с); pytest PostgreSQL 16 в CI **375 passed, 2 skipped** (59.23 с, включая legacy-rehearsal); browser smoke **2 passed**; Node-харнессы **10/10, 10/10, 6/6, 4/4**; `ruff` — **All checks passed**; `pip-audit` — 1 advisory `pillow 13.0.0` / `CVE-2026-137940` (fix versions пусты, остаточный риск); CI на `d6b8182` (PR #23, run `52716199007`) и на `5a67ac7` (PR #5, run `52718166557`) — **7/7 jobs green**.
 - **Матрица:** скриптовая сверка `closure-matrix.md` — 59 строк (`CM-01`…`CM-59`, без пропусков и дублей), **54 `fixed-in-branch` / 5 `deferred`**; `deferred`: CM-41, CM-43, CM-44, CM-58, CM-59. `decisions.md` — D-01…D-18.
 
@@ -78,7 +78,7 @@
 | --- | --- | --- |
 | #22 | `9a1d6ce` → `e419aa6` | docs-only: `docs/revitalization/existing-db-rehearsal.md` (репетиция обновления копии существующей SQLite-БД, backup/restore) |
 | #23 | `d6b8182` → `5a67ac7` | Закрытие аудита: §4.1-1, все 5 пунктов §4.2, косметика §4.3; повторная проверка Pillow CVE (D-18); строки CM-51…CM-59; 18 файлов, `+224/−46` |
-| PR синхронизации документации (RIVU-24, ветка `capy/final-sync`) | docs-only | Синхронизация шапок `handoff.md`/`closure-matrix.md`/`plan.md`, `audit-response.md`, обновление копий в `handoffs/rivu-04/final/`, контрольный diff-пакет для Джеммы (`control-check-diff.patch`, `control-check-summary.md`) |
+| PR #24 (docs-only синхронизация RIVU-24, ветка `capy/final-sync`) | docs-only | Синхронизация шапок `handoff.md`/`closure-matrix.md`/`plan.md`, `audit-response.md`, обновление копий в `handoffs/rivu-04/final/`, контрольный diff-пакет для Джеммы (`control-check-diff.patch`, `control-check-summary.md`) |
 
 Draft RC PR #5 (`revitalization` → `main`) не изменялся в теле/статусе и не мержился; актуальная голова ветки — PR #5 `headRefOid` (`gh pr view 5 --repo Taminum/rivulet-bin --json headRefOid`).
 
