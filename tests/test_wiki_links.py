@@ -172,6 +172,84 @@ def test_wiki_links_and_backlinks_respect_visibility_and_expiry(client):
         anonymous.close()
 
 
+def test_preview_resolves_wiki_links_with_same_access_policy_as_view(client):
+    alice = new_client()
+    bob = new_client()
+    anonymous = new_client()
+    try:
+        register_user(alice, "previewalice")
+        register_user(bob, "previewbob")
+        _publish(alice, content="public target", title="Public Preview Target", custom_slug="pubtarget", visibility="public")
+        _publish(alice, content="unlisted target", title="Unlisted Preview Target", custom_slug="unlistedtarget")
+        _publish(
+            alice,
+            content="private secret body",
+            title="Private Preview Title",
+            custom_slug="privtarget2",
+            visibility="private",
+        )
+        _publish(alice, content="expired target", title="Expired Preview Title", custom_slug="expiredtarget2")
+        set_expire_at("expiredtarget2", past=True)
+
+        content = (
+            "[[pubtarget]] [[unlistedtarget|label]] "
+            "[[privtarget2]] [[expiredtarget2]] [[missing-preview-target]]\n\n"
+            "`[[pubtarget]]`\n\n"
+            "```\n[[unlistedtarget]]\n```"
+        )
+        token = extract_csrf_token(anonymous.get("/").text)
+        response = anonymous.post("/preview", data={"content": content, "csrf_token": token})
+        assert response.status_code == 200
+        body = response.text
+        assert '<a class="wiki-link" href="/pubtarget">pubtarget</a>' in body
+        assert '<a class="wiki-link" href="/unlistedtarget">label</a>' in body
+        assert '<a class="wiki-link" href="/privtarget2"' not in body
+        assert '<a class="wiki-link" href="/expiredtarget2"' not in body
+        assert '<a class="wiki-link" href="/missing-preview-target"' not in body
+        assert "Private Preview Title" not in body
+        assert "Expired Preview Title" not in body
+        assert "private secret body" not in body
+        assert '<span class="wiki-link-broken" title="Paste not found">privtarget2</span>' in body
+        assert '<span class="wiki-link-broken" title="Paste not found">expiredtarget2</span>' in body
+        assert '<span class="wiki-link-broken" title="Paste not found">missing-preview-target</span>' in body
+        assert "<code>[[pubtarget]]</code>" in body
+        assert "[[unlistedtarget]]" in body
+
+        token_alice = extract_csrf_token(alice.get("/").text)
+        owner_preview = alice.post(
+            "/preview",
+            data={"content": "[[privtarget2]]", "csrf_token": token_alice},
+        )
+        assert owner_preview.status_code == 200
+        assert '<a class="wiki-link" href="/privtarget2">privtarget2</a>' in owner_preview.text
+
+        _, private_key = _publish(
+            alice,
+            content="keyed private body",
+            title="Keyed Private Title",
+            custom_slug="keyedpriv",
+            visibility="private",
+        )
+        token_bob = extract_csrf_token(bob.get("/").text)
+        keyed_preview = bob.post(
+            "/preview",
+            data={
+                "content": "[[keyedpriv]] [[privtarget2]]",
+                "key": private_key,
+                "csrf_token": token_bob,
+            },
+        )
+        assert keyed_preview.status_code == 200
+        assert '<a class="wiki-link" href="/keyedpriv">keyedpriv</a>' in keyed_preview.text
+        assert '<a class="wiki-link" href="/privtarget2"' not in keyed_preview.text
+        assert "Keyed Private Title" not in keyed_preview.text
+        assert "keyed private body" not in keyed_preview.text
+    finally:
+        alice.close()
+        bob.close()
+        anonymous.close()
+
+
 def test_wiki_rendering_batches_missing_slug_lookups():
     content = " ".join(f"[[missing-{index:03d}]]" for index in range(80))
     html = render_markdown(content)

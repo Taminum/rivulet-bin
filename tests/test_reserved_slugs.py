@@ -15,6 +15,7 @@ REQUIRED_RESERVED = {
     "about",
     "account",
     "api",
+    "detect-syntax",
     "docs",
     "edit",
     "healthz",
@@ -36,20 +37,35 @@ REQUIRED_RESERVED = {
 }
 
 
+def _iter_route_paths(routes, prefix: str = ""):
+    for route in routes:
+        original_router = getattr(route, "original_router", None)
+        if original_router is not None:
+            context = getattr(route, "include_context", None)
+            nested_prefix = getattr(context, "prefix", "") or ""
+            yield from _iter_route_paths(original_router.routes, prefix + nested_prefix)
+            continue
+        path = getattr(route, "path", "") or ""
+        if path:
+            yield prefix + path
+
+
 def test_reserved_slugs_cover_all_top_level_routes():
     settings = get_settings()
     assert settings.reserved_slugs == SYSTEM_RESERVED_SLUGS
     assert REQUIRED_RESERVED.issubset(settings.reserved_slugs)
+    top_level_segments: set[str] = set()
     missing: set[str] = set()
-    for route in app.routes:
-        path = getattr(route, "path", "")
-        if not path or path == "/":
+    for path in _iter_route_paths(app.routes):
+        if path == "/":
             continue
         segment = path.lstrip("/").split("/", 1)[0]
         if not segment or segment.startswith("{") or segment.startswith("$"):
             continue
+        top_level_segments.add(segment)
         if segment not in settings.reserved_slugs:
             missing.add(segment)
+    assert {"detect-syntax", "preview", "publish", "revisions", "account", "raw"} <= top_level_segments
     assert not missing, f"top-level routes missing from reserved_slugs: {sorted(missing)}"
 
 

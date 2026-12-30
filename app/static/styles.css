@@ -620,6 +620,10 @@ html[data-palette="workbench"] .mark-workbench {
     border-radius: var(--r-sm);
 }
 
+.btn.mob-only {
+    display: none;
+}
+
 .btn.primary,
 .button.primary {
     background: var(--accent);
@@ -2804,7 +2808,7 @@ a.line-no:hover {
 
 .prop select {
     width: auto;
-    max-width: 112px;
+    max-width: 220px;
     cursor: pointer;
     padding-right: 2px;
 }
@@ -3857,6 +3861,10 @@ html[data-palette="workbench"] .auth-mark .mark-workbench {
     gap: 18px;
 }
 
+.acc-head > div {
+    min-width: 0;
+}
+
 .acc-head h1 {
     margin: 0 0 4px;
     font-size: 25px;
@@ -3868,6 +3876,7 @@ html[data-palette="workbench"] .auth-mark .mark-workbench {
 .acc-head .sub {
     font-size: 12.5px;
     color: var(--soft);
+    overflow-wrap: anywhere;
 }
 
 .acc-head .sub b {
@@ -6262,6 +6271,10 @@ html:not(.js) .diff-scroll {
         display: none;
     }
 
+    .btn.mob-only {
+        display: inline-flex;
+    }
+
     .topbar-actions > .btn:not(.keep) {
         display: none;
     }
@@ -6662,7 +6675,8 @@ html:not(.js) .diff-scroll {
 
     .acc-head {
         padding: 12px 12px 0;
-        align-items: center;
+        align-items: flex-start;
+        gap: 10px;
     }
 
     .account-recent {
@@ -6710,8 +6724,8 @@ html:not(.js) .diff-scroll {
     .acc-tabs-row {
         padding: 10px 12px 0;
         gap: 8px;
-        flex-wrap: nowrap;
-        overflow: hidden;
+        flex-wrap: wrap;
+        overflow: visible;
     }
 
     .acc-tabs-row .account-view-toggle {
@@ -6719,9 +6733,11 @@ html:not(.js) .diff-scroll {
     }
 
     .seg-tabs {
-        flex: 1;
+        flex: 1 1 100%;
         min-width: 0;
-        overflow-x: auto;
+        flex-wrap: wrap;
+        row-gap: 2px;
+        overflow-x: visible;
     }
 
     .acc-grid,
@@ -7006,11 +7022,6 @@ html:not(.js) .diff-scroll {
 
     .acc-head h1 {
         font-size: 18px;
-    }
-
-    .acc-head .sub {
-        max-height: 34px;
-        overflow: hidden;
     }
 
     .state-card {

@@ -30,7 +30,7 @@
                 {% for tag in tags %}<span class="tag">#{{ tag }}</span>{% endfor %}
             </div>
         </div>
-        <a class="btn sm ghost" href="{{ current_view_url }}">{{ t("revisions.open_sheet") }}</a>
+        <a class="btn sm ghost mob-only" href="{{ current_view_url }}">{{ t("revisions.open_sheet") }}</a>
     </div>
 
     {% if has_workbench %}

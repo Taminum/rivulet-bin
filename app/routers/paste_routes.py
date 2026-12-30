@@ -236,7 +236,9 @@ def _append_key(url: str, key: str | None) -> str:
 def preview_markdown(
     request: Request,
     content: str = Form(default=""),
+    key: str = Form(default=""),
     csrf_token: str = Form(default=""),
+    session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     assert_csrf(request, csrf_token)
@@ -250,7 +252,17 @@ def preview_markdown(
             "Content is too large to preview",
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
         )
-    rendered = apply_task_lists(render_markdown(content), False)
+    current_user = get_current_user(request, session, settings)
+    current_language = _resolve_language(request, current_user)
+    rendered = render_markdown(content)
+    rendered = apply_wiki_links(
+        rendered,
+        session,
+        current_user,
+        key or None,
+        language=current_language,
+    )
+    rendered = apply_task_lists(rendered, False)
     return HTMLResponse(str(rendered))
 
 

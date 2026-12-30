@@ -284,6 +284,43 @@ def test_rendered_pages_have_no_raw_keys_and_are_localized(client):
     assert "Войти" in login.text
 
 
+def test_default_tagline_is_localized_and_env_override_is_preserved(client, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.delenv("SITE_TAGLINE", raising=False)
+    get_settings.cache_clear()
+    try:
+        client.cookies.set("rivulet_lang", "ru")
+        ru_page = client.get("/")
+        assert ru_page.status_code == 200
+        assert translate("ru", "site.tagline") in ru_page.text
+        assert translate("en", "site.tagline") not in ru_page.text
+
+        client.cookies.set("rivulet_lang", "en")
+        en_page = client.get("/")
+        assert translate("en", "site.tagline") in en_page.text
+
+        client.cookies.set("rivulet_lang", "ru")
+        burn = publish_paste(client, content="burn tagline body", expires="burn")
+        burn_slug = slug_from_success_redirect(burn)
+        confirm = client.get(f"/{burn_slug}")
+        assert confirm.status_code == 200
+        assert translate("ru", "site.tagline") in confirm.text
+        assert translate("en", "site.tagline") not in confirm.text
+        assert f'<meta name="description" content="{translate("ru", "site.tagline")}">' in confirm.text
+
+        monkeypatch.setenv("SITE_TAGLINE", "Custom launch tagline")
+        get_settings.cache_clear()
+        custom_ru = client.get("/")
+        assert "Custom launch tagline" in custom_ru.text
+        assert translate("ru", "site.tagline") not in custom_ru.text
+        client.cookies.set("rivulet_lang", "en")
+        custom_en = client.get("/")
+        assert "Custom launch tagline" in custom_en.text
+    finally:
+        get_settings.cache_clear()
+
+
 def test_empty_revisions_state_is_localized(client):
     client.cookies.set("rivulet_lang", "ru")
     register_user(client, "empty_rev_user")
