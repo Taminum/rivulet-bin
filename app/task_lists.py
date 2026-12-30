@@ -50,6 +50,16 @@ def _leading_whitespace_length(line: str) -> int:
     return length
 
 
+LINE_SPLIT_RE = re.compile(r"(\r\n|\r|\n)")
+
+
+def _split_content_lines(content: str) -> tuple[list[str], list[str]]:
+    parts = LINE_SPLIT_RE.split(content or "")
+    lines = parts[0::2]
+    endings = parts[1::2] + [""]
+    return lines, endings
+
+
 def _strip_inline_code(line: str) -> str:
     parts: list[str] = []
     index = 0
@@ -87,7 +97,14 @@ def parse_task_items(content: str) -> list[TaskItem]:
     Supports nested lists, ordered lists, loose list paragraphs and blockquotes.
     Code fences and indented code blocks are ignored.
     """
-    lines = (content or "").split("\n")
+    lines, _ = _split_content_lines(content)
+    last_html_close = {
+        tag: max(
+            (index for index, raw_line in enumerate(lines) if HTML_CODE_CLOSE_RE[tag].search(raw_line)),
+            default=-1,
+        )
+        for tag in HTML_CODE_CLOSE_RE
+    }
     items: list[TaskItem] = []
     list_stack: list[int] = []
     in_fence = False
@@ -96,7 +113,7 @@ def parse_task_items(content: str) -> list[TaskItem]:
     html_code_tag: str | None = None
 
     for line_index, raw_line in enumerate(lines):
-        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+        line = raw_line
         rest, quote_offset = _strip_blockquote_prefixes(line)
         stripped = rest.lstrip(" \t")
         leading_chars = len(rest) - len(stripped)
@@ -124,7 +141,11 @@ def parse_task_items(content: str) -> list[TaskItem]:
         opened_html_code = None
         for tag_name in ("pre", "code"):
             open_match = HTML_CODE_OPEN_RE[tag_name].search(html_scan_line)
-            if open_match and not HTML_CODE_CLOSE_RE[tag_name].search(html_scan_line, open_match.end()):
+            if (
+                open_match
+                and not HTML_CODE_CLOSE_RE[tag_name].search(html_scan_line, open_match.end())
+                and last_html_close[tag_name] > line_index
+            ):
                 opened_html_code = tag_name
                 break
         if opened_html_code:
@@ -175,14 +196,14 @@ def toggle_task_item(content: str, index: int) -> tuple[str, bool] | None:
     if index < 0 or index >= len(items):
         return None
     item = items[index]
-    lines = (content or "").split("\n")
+    lines, endings = _split_content_lines(content)
     line = lines[item.line_index]
     new_checked = not item.checked
     new_char = "x" if new_checked else " "
     lines[item.line_index] = (
         line[: item.marker_char_index] + new_char + line[item.marker_char_index + 1 :]
     )
-    return "\n".join(lines), new_checked
+    return "".join(line + ending for line, ending in zip(lines, endings)), new_checked
 
 
 def inject_task_tokens(content: str) -> tuple[str, str | None]:
@@ -192,14 +213,14 @@ def inject_task_tokens(content: str) -> tuple[str, str | None]:
     nonce = secrets.token_hex(4)
     while f"RIVTASKT{nonce}" in (content or ""):
         nonce = secrets.token_hex(4)
-    lines = (content or "").split("\n")
+    lines, endings = _split_content_lines(content)
     for item in items:
         line = lines[item.line_index]
         token = f"RIVTASKT{nonce}I{item.index}C{1 if item.checked else 0}E"
         start = item.marker_char_index - 1
         end = item.marker_char_index + 2
         lines[item.line_index] = line[:start] + token + line[end:]
-    return "\n".join(lines), nonce
+    return "".join(line + ending for line, ending in zip(lines, endings)), nonce
 
 
 def _add_task_list_class(li_open: str) -> str:
