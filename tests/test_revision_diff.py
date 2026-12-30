@@ -101,17 +101,49 @@ def test_repetitive_source_only_matches_changed_middle(monkeypatch) -> None:
     assert diff["stats"] == {"added": 1, "removed": 1, "modified": 1}
 
 
-def test_large_dissimilar_sources_use_bounded_replace_fallback(monkeypatch) -> None:
+def test_large_document_with_two_distant_edits_stays_precise() -> None:
+    base_lines = [f"line-{index}" for index in range(5000)]
+    target_lines = list(base_lines)
+    target_lines[9] = "changed-10"
+    target_lines[4989] = "changed-4990"
+    diff = build_revision_diff("\n".join(base_lines), "\n".join(target_lines))
+    assert diff["has_changes"] is True
+    assert diff["stats"] == {"added": 2, "removed": 2, "modified": 2}
+    assert sum(1 for row in diff["rows"] if row["k"] == "del") == 2
+    assert sum(1 for row in diff["rows"] if row["k"] == "add") == 2
+    deleted_lines = [row["o"] for row in diff["rows"] if row["k"] == "del"]
+    assert deleted_lines == [10, 4990]
+
+
+def test_large_repetitive_document_with_distant_edits_uses_bounded_matcher(monkeypatch) -> None:
     def fail(*args, **kwargs):
-        raise AssertionError("SequenceMatcher should not run for huge middle")
+        raise AssertionError("SequenceMatcher should not run for repetitive huge middle")
 
     monkeypatch.setattr("app.revision_diff.SequenceMatcher", fail)
-    base = "\n".join(f"old-{index}" for index in range(5000))
-    target = "\n".join(f"new-{index}" for index in range(5000))
-    diff = build_revision_diff(base, target)
+    base_lines = ["repeat"] * 5000
+    target_lines = list(base_lines)
+    target_lines[9] = "alpha"
+    target_lines[4989] = "omega"
+    diff = build_revision_diff("\n".join(base_lines), "\n".join(target_lines))
     assert diff["has_changes"] is True
-    assert diff["stats"] == {"added": 5000, "removed": 5000, "modified": 5000}
-    assert diff["rows"][0]["k"] == "del"
-    assert diff["rows"][-1]["k"] == "add"
-    assert sum(1 for row in diff["rows"] if row["k"] == "del") == 5000
-    assert sum(1 for row in diff["rows"] if row["k"] == "add") == 5000
+    assert diff["stats"]["added"] == 2
+    assert diff["stats"]["removed"] == 2
+    assert sum(1 for row in diff["rows"] if row["k"] == "del") == 2
+    assert sum(1 for row in diff["rows"] if row["k"] == "add") == 2
+
+
+def test_genuine_large_fallback_when_edit_distance_exceeds_cap(monkeypatch) -> None:
+    def fail(*args, **kwargs):
+        raise AssertionError("SequenceMatcher should not run for high-edit repetitive input")
+
+    monkeypatch.setattr("app.revision_diff.SequenceMatcher", fail)
+    base_lines = ["x"] * 5000
+    target_lines = list(base_lines)
+    for index in range(600):
+        target_lines[10 + index * 8] = f"changed-{index}"
+    diff = build_revision_diff("\n".join(base_lines), "\n".join(target_lines))
+    assert diff["has_changes"] is True
+    assert diff["stats"]["added"] == diff["stats"]["removed"]
+    assert diff["stats"]["added"] > 1000
+    assert sum(1 for row in diff["rows"] if row["k"] == "del") > 1000
+    assert sum(1 for row in diff["rows"] if row["k"] == "add") > 1000

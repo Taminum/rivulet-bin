@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import base64
 import json
+from collections import Counter
 from difflib import SequenceMatcher
 from typing import Any
 
 DEFAULT_CONTEXT_LINES = 3
 EXACT_DIFF_CELLS = 1_000_000
-AUTOJUNK_DIFF_LINES = 8_000
+SEQUENCE_MATCHER_PAIR_LIMIT = 500_000
+MAX_MYERS_EDITS = 1_000
 
 
 def _split_source_lines(text: str) -> list[str]:
@@ -72,6 +74,143 @@ def _collapse_context(full_rows: list[dict[str, Any]], *, context: int) -> list[
     return result
 
 
+def _myers_edits(
+    base_lines: list[str], target_lines: list[str], max_edits: int
+) -> list[tuple[str, int | None, int | None]] | None:
+    base_count = len(base_lines)
+    target_count = len(target_lines)
+    max_d = min(max_edits, base_count + target_count)
+    offset = max_d + 1
+    frontier = [0] * (2 * max_d + 3)
+    trace: list[list[int]] = []
+    for distance in range(max_d + 1):
+        trace.append(frontier.copy())
+        for diagonal in range(-distance, distance + 1, 2):
+            if diagonal == -distance or (
+                diagonal != distance
+                and frontier[offset + diagonal - 1] < frontier[offset + diagonal + 1]
+            ):
+                base_index = frontier[offset + diagonal + 1]
+            else:
+                base_index = frontier[offset + diagonal - 1] + 1
+            target_index = base_index - diagonal
+            while (
+                base_index < base_count
+                and target_index < target_count
+                and base_lines[base_index] == target_lines[target_index]
+            ):
+                base_index += 1
+                target_index += 1
+            frontier[offset + diagonal] = base_index
+            if base_index >= base_count and target_index >= target_count:
+                return _myers_backtrack(trace, base_lines, target_lines, distance, offset)
+    return None
+
+
+def _myers_backtrack(
+    trace: list[list[int]],
+    base_lines: list[str],
+    target_lines: list[str],
+    distance: int,
+    offset: int,
+) -> list[tuple[str, int | None, int | None]]:
+    edits: list[tuple[str, int | None, int | None]] = []
+    base_index = len(base_lines)
+    target_index = len(target_lines)
+    for step in range(distance, 0, -1):
+        frontier = trace[step]
+        diagonal = base_index - target_index
+        if diagonal == -step or (
+            diagonal != step
+            and frontier[offset + diagonal - 1] < frontier[offset + diagonal + 1]
+        ):
+            previous_diagonal = diagonal + 1
+        else:
+            previous_diagonal = diagonal - 1
+        previous_base = frontier[offset + previous_diagonal]
+        previous_target = previous_base - previous_diagonal
+        while base_index > previous_base and target_index > previous_target:
+            edits.append(("equal", base_index - 1, target_index - 1))
+            base_index -= 1
+            target_index -= 1
+        if base_index == previous_base:
+            edits.append(("insert", None, target_index - 1))
+            target_index -= 1
+        else:
+            edits.append(("delete", base_index - 1, None))
+            base_index -= 1
+    while base_index > 0 and target_index > 0:
+        edits.append(("equal", base_index - 1, target_index - 1))
+        base_index -= 1
+        target_index -= 1
+    while base_index > 0:
+        edits.append(("delete", base_index - 1, None))
+        base_index -= 1
+    while target_index > 0:
+        edits.append(("insert", None, target_index - 1))
+        target_index -= 1
+    edits.reverse()
+    return edits
+
+
+def _edits_to_opcodes(
+    edits: list[tuple[str, int | None, int | None]],
+) -> list[tuple[str, int, int, int, int]]:
+    opcodes: list[tuple[str, int, int, int, int]] = []
+    base_cursor = 0
+    target_cursor = 0
+    delete_start: int | None = None
+    delete_end: int | None = None
+    insert_start: int | None = None
+    insert_end: int | None = None
+
+    def flush() -> None:
+        nonlocal delete_start, delete_end, insert_start, insert_end
+        if delete_start is not None and insert_start is not None:
+            opcodes.append(("replace", delete_start, delete_end, insert_start, insert_end))
+        elif delete_start is not None:
+            opcodes.append(("delete", delete_start, delete_end, target_cursor, target_cursor))
+        elif insert_start is not None:
+            opcodes.append(("insert", base_cursor, base_cursor, insert_start, insert_end))
+        delete_start = None
+        delete_end = None
+        insert_start = None
+        insert_end = None
+
+    for tag, base_index, target_index in edits:
+        if tag == "equal":
+            flush()
+            if (
+                opcodes
+                and opcodes[-1][0] == "equal"
+                and opcodes[-1][2] == base_index
+                and opcodes[-1][4] == target_index
+            ):
+                opcodes[-1] = (
+                    "equal",
+                    opcodes[-1][1],
+                    base_index + 1,
+                    opcodes[-1][3],
+                    target_index + 1,
+                )
+            else:
+                opcodes.append(("equal", base_index, base_index + 1, target_index, target_index + 1))
+            base_cursor += 1
+            target_cursor += 1
+        elif tag == "delete":
+            if delete_start is None:
+                delete_start = base_index
+            delete_end = base_index + 1
+            base_cursor += 1
+        else:
+            if insert_start is None:
+                insert_start = target_index
+            insert_end = target_index + 1
+            target_cursor += 1
+    flush()
+    return opcodes
+
+
 def _middle_opcodes(
     base_mid: list[str], target_mid: list[str]
 ) -> list[tuple[str, int, int, int, int]]:
@@ -81,8 +220,16 @@ def _middle_opcodes(
         return [("delete", 0, len(base_mid), 0, 0)]
     if len(base_mid) * len(target_mid) <= EXACT_DIFF_CELLS:
         return SequenceMatcher(None, base_mid, target_mid, autojunk=False).get_opcodes()
-    if len(base_mid) + len(target_mid) <= AUTOJUNK_DIFF_LINES:
-        return SequenceMatcher(None, base_mid, target_mid, autojunk=True).get_opcodes()
+    base_counts = Counter(base_mid)
+    target_counts = Counter(target_mid)
+    matching_pairs = sum(
+        count * target_counts.get(line, 0) for line, count in base_counts.items()
+    )
+    if matching_pairs <= SEQUENCE_MATCHER_PAIR_LIMIT:
+        return SequenceMatcher(None, base_mid, target_mid, autojunk=False).get_opcodes()
+    edits = _myers_edits(base_mid, target_mid, MAX_MYERS_EDITS)
+    if edits is not None:
+        return _edits_to_opcodes(edits)
     return [("replace", 0, len(base_mid), 0, len(target_mid))]
 
 
