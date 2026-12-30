@@ -1,11 +1,11 @@
 # RIVU-04 Revitalization — handoff владельцу и Джемме (ТЗ §7)
 
-Дата: 2026-12-30. Статус: **RC готов к приёмке владельцем и независимому аудиту Джеммой; не мержить без решения владельца.** Команда не ставит финальный штамп «принято».
+Дата: 2026-12-30 (обновлено после мержа PR #19 / RIVU-19). Статус: **RC готов к приёмке владельцем и независимому аудиту Джеммой; не мержить без решения владельца.** Команда не ставит финальный штамп «принято».
 
 Документы пакета:
 
-- [Матрица закрытия обоих ревью](closure-matrix.md) — 44 строки: 41 `fixed-in-branch`, 3 `deferred` (CM-41, CM-43, CM-44), раздел находок ревью слайсов Round 1–3, покрытие всех ID Gemma и Capy RIVU-3.
-- [Продуктовые решения и компромиссы](decisions.md) — D-01…D-15 и решения, остающиеся за владельцем.
+- [Матрица закрытия обоих ревью](closure-matrix.md) — 50 строк: 47 `fixed-in-branch`, 3 `deferred` (CM-41, CM-43, CM-44), раздел находок ревью слайсов Round 1–3 и RIVU-19 (CM-45…CM-50), покрытие всех ID Gemma и Capy RIVU-3.
+- [Продуктовые решения и компромиссы](decisions.md) — D-01…D-16 и решения, остающиеся за владельцем.
 - [План программы](plan.md) — волны, потоки, границы владения.
 - [Security model](../security.md), [PDF export](../pdf-export.md), [Revisions & retention](../revisions.md), [README](../../README.md).
 
@@ -14,9 +14,10 @@
 ## 1. Release candidate
 
 - **Ветка / PR:** `revitalization` → `main`, draft PR **#5** — https://github.com/Taminum/rivulet-bin/pull/5 (base `main` = `f2acec5`, не изменялся).
-- **SHA на момент подготовки пакета:** `c109d1c167addc884ba6bc8d5a28acb49392db72` (мерж PR #17, B.2 фаза B).
-- **Финальный SHA:** голова `revitalization` после последних мержей — документационного PR волны 4 и возможных фиксов RIVU-19; проверять `gh pr view 5 --repo Taminum/rivulet-bin --json headRefOid`. Draft не снимать и не мержить без решения владельца.
-- **CI на `c109d1c`** (run [`52663264548`](https://github.com/Taminum/rivulet-bin/actions/runs/52663264548)): 7/7 jobs зелёные — `lint`, `pytest`, `postgres`, `browser-e2e`, `dependency-audit` (non-blocking, отчёт), `container-smoke`, `docker`.
+- **Кодовый RC SHA:** `db5a6f5bea7bff1d6399d5b228ffabe6ba6508bb` — merge commit PR #19 (RIVU-19: фиксы финальной браузерной верификации B.2), поверх PR #18 (`8ddc7ae`, docs-финализация волны 4) и PR #17 (`c109d1c`, B.2 фаза B).
+- **Финальный SHA:** голова `revitalization` после мержа этого docs-коммита (обновление handoff/matrix/PR #5 под RIVU-19); проверять `gh pr view 5 --repo Taminum/rivulet-bin --json headRefOid`. Draft не снимать и не мержить без решения владельца.
+- **CI на `f58a777`** (head PR #19; run [`52671355085`](https://github.com/Taminum/rivulet-bin/actions/runs/52671355085)): 7/7 jobs зелёные — `lint` (All checks passed), `pytest` (SQLite **360 passed, 2 skipped**, 35.03 с), `postgres` (**361 passed, 1 skipped**, 56.22 с, включая legacy-rehearsal), `browser-e2e` (**1 passed**, 8.36 с), `dependency-audit` (non-blocking, Pillow advisory), `container-smoke`, `docker`.
+- **Открытый пункт:** автоматическое ревью Capy на PR #19 не завершилось из-за `insufficient_credits` (findings не записаны) — его нужно перезапустить при доступных кредитах или проверить diff PR #19 вручную (12 файлов, `+344/−38`); это инфраструктурное ограничение, а не замечания к коду.
 
 ### Changelog по трекам
 
@@ -33,11 +34,12 @@
 | **P1-04** | PWA: `/sw.js` scope `/`, кэш только `/static/` версионированный, offline-заглушка, PNG-иконки; reserved slugs (21 маршрут) + legacy-доступ через `/raw`; пагинация профиля 24/стр и SQL-фильтры (3000 записей: ~3.5 с → ~60 мс); i18n-паритет; модалки/Escape/clipboard/URL закладок. | PR #12 (`c69a374`) |
 | **P2** | `lifespan`, `app/paths.py` (пути от `__file__`), healthcheck Compose/Dockerfile, digest-пиннинг; lock-файлы с SHA-256; `bleach` → `nh3`; `tree_sitter_languages` → `tree-sitter-language-pack`; ruff, pip-audit, 7 CI jobs; декомпозиция `services.py` 4040 → 2193 строк; vendor-лицензии; перф-замеры; README/`.env.example`/docs. | PR #15 (`adf9208`) |
 | **UX** | B.2 «Refined Workbench»: дизайн-система и основные экраны (home/view/edit/success/auth/search/about/confirm/expired/no-access/error), command palette, тихий режим, share-диалог; кабинет B.2 (карточки/компакт/инспектор/фильтры/настройки), экран сравнения ревизий (split/inline, base64 payload, `revision_diff.py`), удаление compatibility-CSS. | PR #16 (`237faa0`), PR #17 (`c109d1c`) |
+| **UX (финал)** | RIVU-19: сквозная браузерная верификация B.2 на живом стенде; исправлено 6 дефектов — HTML error-страницы для браузерных 404/403/405/410/429 вместо JSON (JSON сохранён для API/raw), пустые поля форм → локализованная ошибка вместо 422 JSON (`Form(default="")`), контраст AA поднят до ≥4.73:1 (`--faint`/`--ok`/`--code-faint`/`--tok-c`), overflow 390px и обрезание topbar `/edit`, `aria-label` для чекбоксов задач, PWA manifest/offline палитра B.2. Новые тесты `tests/test_error_pages.py` (9) и `test_task_checkboxes_have_accessible_labels`; 198 скриншотов «после» + `manifest.json` и 30 сравнений «до → после»; живой стенд. | PR #19 (`f58a777`, merge `db5a6f5`) |
 | **Волна 4** | Финальная матрица закрытия, decisions, этот handoff; сверка README/docs с кодом; чистая установка и smoke; обновление draft PR #5. | этот PR (docs-only) |
 
 ### Матрица и компромиссы — кратко
 
-Полная матрица — [closure-matrix.md](closure-matrix.md). Все находки Gemma (K1–K6, 5.2, 5.3, 5.4) и Capy RIVU-3 (K1–K3, S1–S12, M1–M9) покрыты; совпадающие сведены в одну строку с двумя source refs. Итог: 41 `fixed-in-branch`, 3 `deferred` — CM-41 (неотслеживаемые SVG в основном клоне владельца, вне репо), CM-43 (лицензия проекта — решение владельца), CM-44 (остаточный Pillow advisory — принятие риска владельцем). Находки автоматического ревью слайсов Round 1–3 (включая 2 high в PR #8/#10) исправлены или обоснованы в отдельном разделе матрицы.
+Полная матрица — [closure-matrix.md](closure-matrix.md). Все находки Gemma (K1–K6, 5.2, 5.3, 5.4) и Capy RIVU-3 (K1–K3, S1–S12, M1–M9) покрыты; совпадающие сведены в одну строку с двумя source refs. Итог: 47 `fixed-in-branch`, 3 `deferred` — CM-41 (неотслеживаемые SVG в основном клоне владельца, вне репо), CM-43 (лицензия проекта — решение владельца), CM-44 (остаточный Pillow advisory — принятие риска владельцем); всего 50 строк, включая CM-45…CM-50 по 6 дефектам RIVU-19. Находки автоматического ревью слайсов Round 1–3 (включая 2 high в PR #8/#10) исправлены или обоснованы в отдельном разделе матрицы; там же зафиксирован открытый пункт по авто-ревью PR #19 (`insufficient_credits`).
 
 Ключевые компромиссы (детали — [decisions.md](decisions.md)):
 
@@ -124,9 +126,9 @@ docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB
 
 Для хостового `pg_dump`/`pg_restore` используйте схему `postgresql://` (не `postgresql+psycopg://`) и клиент **той же мажорной версии**, что и сервер (для PostgreSQL 16 — `postgresql-client-16`, как в CI): более старый `pg_dump` отказывается работать с более новым сервером, а более новый может добавить в dump неподдерживаемый сервером параметр (`SET transaction_timeout = 0`). **SQLite:** остановите приложение и скопируйте файл БД (и `-wal`/`-shm`, если есть) либо `sqlite3 pastebin.db ".backup 'pastebin-backup.db'"`. **Основной rollback:** остановить приложение, восстановить backup и запустить предыдущий образ/версию; `alembic downgrade 0001_baseline` удаляет новые колонки/данные и допустим только на тестовом/стейджинге (никогда не вместо backup). Production-миграцию без разрешения владельца не выполнять.
 
-PG migration/rollback rehearsal (CI `postgres` на `c109d1c`, 351 passed): legacy-схема `f2acec5` с синтетикой → `pg_dump -Fc` до → restore в чистую БД → `alembic upgrade head` → проверка всех сущностей (ID, slug, владельцы, коллабораторы, edit keys, ревизии, ссылки, шифротекст, заметки, закладки, стикеры, visibility, session-поля, expiry/типы) → повторный `upgrade head` (идемпотентно) → `pg_dump` после → restore в чистую БД → проверка и вставка новой строки с дефолтами. `downgrade 0001_baseline` + повторный upgrade покрыты `tests/test_migrations.py`.
+PG migration/rollback rehearsal (CI `postgres` на `f58a777`, 361 passed): legacy-схема `f2acec5` с синтетикой → `pg_dump -Fc` до → restore в чистую БД → `alembic upgrade head` → проверка всех сущностей (ID, slug, владельцы, коллабораторы, edit keys, ревизии, ссылки, шифротекст, заметки, закладки, стикеры, visibility, session-поля, expiry/типы) → повторный `upgrade head` (идемпотентно) → `pg_dump` после → restore в чистую БД → проверка и вставка новой строки с дефолтами. `downgrade 0001_baseline` + повторный upgrade покрыты `tests/test_migrations.py`.
 
-**Ограничение среды:** на устройстве Home Docker daemon не запущен, поэтому локально проверены `docker compose config` (с dev-`.env`, и отказ при пустом `SECRET_SALT`) и `alembic`/uvicorn на SQLite; сборка образа, `container-smoke` (запуск контейнера с SQLite, `alembic 0001→0002`, `/healthz` 200, `/` 200) и multi-arch `docker` подтверждены в CI на `c109d1c`.
+**Ограничение среды:** на устройстве Home Docker daemon не запущен, поэтому локально проверены `docker compose config` (с dev-`.env`, и отказ при пустом `SECRET_SALT`) и `alembic`/uvicorn на SQLite; сборка образа, `container-smoke` (запуск контейнера с SQLite, `alembic 0001→0002`, `/healthz` 200, `/` 200) и multi-arch `docker` подтверждены в CI на `f58a777`.
 
 ### 2.3. Синтетические фикстуры
 
@@ -258,29 +260,43 @@ print("SEED OK")
 
 Для миграционного стенда с legacy-данными используйте `tests/legacy_schema.py` (синтетическая схема `f2acec5` + данные) и `tests/test_pg_migration_rehearsal.py` — они же прогоняются в CI `postgres`.
 
+### 2.4. Живой стенд RIVU-19 для приёмки
+
+Поток RIVU-19 оставил запущенный локальный стенд B.2 (loopback-only) с синтетическим seed (16 материалов, пользователи `mike` и `sre-bot`):
+
+- **URL:** `http://127.0.0.1:8090` (PID `65356`, БД `~/.capy/work/ux-rivu19/stand.db`).
+- **Логины:** `mike / rivulet-demo-2026` (владелец демо-данных), `sre-bot / rivulet-demo-2026`. Это dev-креды стенда, не production.
+- **Демо-маршруты:** `/` (главная), `/deploy-runbook` (public markdown, 3 ревизии, стикеры, обратные ссылки), `/revisions/deploy-runbook` и `/revisions/deploy-runbook/1/compare` / `/revisions/deploy-runbook/1` (воркбенч сравнения и снапшот), `/encrypted-secret#key=GC4d5Qvnbaz6WlUDeDcmvi8UOxBcJcN2BqS2nODw64o` (синтетический зашифрованный пример), `/burn-once` (подтверждение сжигания — расходуется при подтверждении, не открывать до просмотра владельцем), `/private-ops` (403 для гостя), `/expired-note` (истёкший материал; удаляется при первом открытии, сбрасывается скриптом), `/long-code-lines`, `/long-title-demo`, `/search?q=runbook`, `/account` (кабинет `mike`).
+- **Остановить:** `MSYS_NO_PATHCONV=1 taskkill /F /PID 65356` (или `netstat -ano | findstr 127.0.0.1:8090` → `taskkill /F /PID 65356`).
+- **Перезапустить** (из worktree `rivulet-bin`; код `f58a777` идентичен `db5a6f5`, после мержа можно перезапускать с `revitalization`):
+  `DATABASE_URL="sqlite:///C:/Users/user/.capy/work/ux-rivu19/stand.db" ENVIRONMENT=development SECRET_SALT=rivulet-rivu19-stand-salt-0123456789abcdef0123456789 ENABLE_TITLE_FETCH=0 ENABLE_API_DOCS=0 "<venv>/Scripts/python.exe" -m uvicorn app.main:app --host 127.0.0.1 --port 8090`.
+- **Сбросить `expired-note`:** `DATABASE_URL="sqlite:///C:/Users/user/.capy/work/ux-rivu19/stand.db" ENVIRONMENT=development "<venv>/Scripts/python.exe" C:/Users/user/.capy/work/ux-rivu19/reset_expired.py`.
+- **Заметки:** `burn-once` расходуется после подтверждения; внешний `view-link` зависит от сети и контента `fastapi.tiangolo.com`; при массовых автопрогонах учитывайте штатные rate limits (publish 10/мин/IP, login 10/мин/IP и 5/мин/пользователь). Полный отчёт — `reports/RIVU-19.md`.
+
 ---
 
 ## 3. Результаты проверок (реальные цифры)
 
-Все цифры получены на `c109d1c` (CI run `52663264548`) и в свежем venv волны 4 (локально, Windows, Python 3.11.9, `pip install --require-hashes -r requirements-dev.txt`).
+Все цифры получены на `f58a777` / `db5a6f5` (CI run `52671355085`) и в свежем venv волны 4 (локально, Windows, Python 3.11.9, `pip install --require-hashes -r requirements-dev.txt`); локальные прогоны волны 4 на `c109d1c` дали 350/2 и подтверждены на `f58a777` — **360/2**.
 
 | Проверка | Результат | Где / примечание |
 | --- | --- | --- |
 | **Чистая установка из документации** | Успешно: свежий venv → `--require-hashes` install → `alembic upgrade head` (`0001_baseline` → `0002_revitalization_schema`) → `uvicorn` → `/healthz` 200 `{"status":"ok"}` → публикация/просмотр/raw/PDF 200, unlisted не в публичном поиске, `/sw.js` scope-заголовок, `/docs` 200 (dev), 404 | Локально, волна 4; скрипт стенда в `~/.capy/work/rivu-20/stand_smoke.py` (вне репо) |
-| **pytest SQLite** | **350 passed, 2 skipped, 1 warning** (локально 95.97 с; CI 34.76 с) | Skip: `test_pg_migration_rehearsal.py` (нужен `TEST_DATABASE_URL`) и `test_browser_smoke.py` (нужен `RUN_BROWSER_E2E=1`). Warning: `StarletteDeprecationWarning` про `httpx`/`httpx2` в TestClient (не ошибка) |
-| **pytest PostgreSQL 16** | **351 passed, 1 skipped, 1 warning** (41.16 с) | CI job `postgres` на `postgres:16` + `postgresql-client-16`; skip — browser smoke. Включает legacy-rehearsal `f2acec5` с `pg_dump`/`pg_restore` до/после, повторным upgrade и проверкой sequence |
-| **Browser E2E (Playwright)** | **1 passed** (локально 9.79 с; CI `browser-e2e` success) | `tests/test_browser_smoke.py`: home → публикация markdown с чек-листом через CodeMirror → view/XSS-санитизация → toggle + reload → editor preview/save → register/logout/login; 0 console/page/CSP ошибок; артефакты CI `browser-e2e-artifacts`. Дополнительно ручные Chromium-smoke RIVU-16/18 (0 ошибок) |
+| **pytest SQLite** | **360 passed, 2 skipped, 1 warning** (CI 35.03 с; локально RIVU-19 86.75 с; на `c109d1c` было 350/2) | Skip: `test_pg_migration_rehearsal.py` (нужен `TEST_DATABASE_URL`) и `test_browser_smoke.py` (нужен `RUN_BROWSER_E2E=1`). Warning: `StarletteDeprecationWarning` про `httpx`/`httpx2` в TestClient (не ошибка). +10 тестов RIVU-19: `tests/test_error_pages.py` (9) и `test_task_checkboxes_have_accessible_labels` |
+| **pytest PostgreSQL 16** | **361 passed, 1 skipped, 1 warning** (56.22 с; на `c109d1c` было 351/1) | CI job `postgres` на `postgres:16` + `postgresql-client-16`; skip — browser smoke. Включает legacy-rehearsal `f2acec5` с `pg_dump`/`pg_restore` до/после, повторным upgrade и проверкой sequence |
+| **Browser E2E (Playwright)** | **1 passed** (CI 8.36 с; локально RIVU-19 9.89 с) | `tests/test_browser_smoke.py`: home → публикация markdown с чек-листом через CodeMirror → view/XSS-санитизация → toggle + reload → editor preview/save → register/logout/login; 0 console/page/CSP ошибок; артефакты CI `browser-e2e-artifacts` |
+| **Финальная браузерная верификация RIVU-19** | `verify_guest` **51/51**, `verify_view` **62/62**, `verify_account` **61/61**, `verify_pwa` **16/16**, `verify_ui` **45/45**, `verify_extra` **17/17**; 0 неожиданных console/page/request ошибок, 0 CSP-нарушений, 0 горизонтального overflow на 198 кадрах | Живой Chromium на стенде `127.0.0.1:8090` (см. §2.4); 198 PNG «после» + `manifest.json` и 30 сравнений «до → после» в `renders/RIVU-19/`; 6 дефектов исправлены (см. changelog и §5.1) |
 | **Node-харнессы** | `e2e_js_harness.mjs` **10/10**; `editor_js_harness.mjs` **10/10**; `sw_harness.mjs` **6/6** | Запускаются локально и входят в pytest через `test_e2e_js.py`/`test_editor_js.py`/`test_pwa.py` |
 | **ruff** | **All checks passed** | `ruff check app tests scripts migrations`; CI job `lint` |
 | **pip-audit** | Runtime и dev: **1 advisory в каждом локе — `pillow 13.0.0`, `CVE-2026-137940`, fix versions пусты**; exit 1 | Локально и CI job `dependency-audit` (намеренно non-blocking, отчёты `pip-audit-runtime.txt`/`pip-audit-dev.txt` в артефактах). `bleach`/`tree_sitter_languages` отсутствуют в локах; `pytest` 9.2.0 (ушёл PYSEC-2026-1845) |
 | **PG migration / rollback rehearsal (#11)** | Успешно в CI `postgres`: legacy-схема → backup → upgrade head → проверка данных → повторный upgrade → backup → restore в чистую БД → проверка + новая строка; **downgrade/re-upgrade** покрыт `tests/test_migrations.py` (SQLite) | Production-миграция не выполнялась; backup/restore/rollback описаны в README и выше |
 | **container-smoke** | CI: single-arch build → run с SQLite → `alembic 0001→0002` → `/healthz` 200 → `/` 200 | Локально Docker daemon недоступен; `docker compose config` проверен локально (валидный dev-`.env` → rc=0; пустой `SECRET_SALT` → ошибка интерполяции) |
 | **docker multi-arch build** | CI job `docker` success (PR — сборка без push) | Push в GHCR только `main`/теги; до приёмки не публикуем |
-| **CI overall** | 7/7 jobs зелёные на `c109d1c` | `lint`, `pytest`, `postgres`, `browser-e2e`, `dependency-audit`, `container-smoke`, `docker` |
+| **CI overall** | 7/7 jobs зелёные на `f58a777` (PR #19, run `52671355085`) и на `8895441` (PR #18, run `52665565080`); CI draft PR #5 на `db5a6f5` — run `52673601199` | `lint`, `pytest`, `postgres`, `browser-e2e`, `dependency-audit`, `container-smoke`, `docker` |
 
 ### Явные пропуски, ограничения и риски
 
-- **RIVU-19 (UX B.2 фаза C) на момент подготовки пакета ещё выполняется:** финальный набор скриншотов «до/после» ожидается в `~/.capy/artifacts/captain-rivuet-bin/renders/RIVU-19/after`, живой стенд и его URL/креды — в отчёте RIVU-19. Если RIVU-19 найдёт дефекты, они должны быть закрыты/отражены до перевода PR #5 в ready.
+- **RIVU-19 (UX B.2 фаза C) завершён и смержен (PR #19, `db5a6f5`):** 6 дефектов исправлены в `f58a777`, 10 новых тестов, 198 скриншотов «после» + `manifest.json`, 30 сравнений «до → после», живой стенд §2.4. **Открытый пункт:** автоматическое ревью Capy на PR #19 не завершилось из-за `insufficient_credits` (findings не записаны) — перезапустить при доступных кредитах или проверить diff PR #19 вручную (12 файлов, `+344/−38`).
 - **Pillow `CVE-2026-137940`** — единственный advisory, fix versions нет; код-путь (`ImageMath`/недоверенные изображения) в приложении недостижим (только текстовый PDF). Требуется явное принятие риска владельцем и обновление lock при выходе фикса.
 - **Docker daemon локально недоступен** — образ/container-smoke проверены только в CI; локально проверены `docker compose config` и SQLite-стенд.
 - **Rate limits in-memory** — один Uvicorn worker (Dockerfile/Compose так и запускают); при multi-worker лимиты умножаются, нужен внешний shared limiter (задокументировано в README/`docs/security.md`).
@@ -309,9 +325,11 @@ print("SEED OK")
 
 - `renders/RIVU-18/` — 44 PNG: `account-saved-cards-{ru,en}-dark-1440.png`, `account-saved-cards-ru-light-1440.png`, `account-saved-cards-en-light-1440.png`, `account-saved-cards-ru-dark-390.png`, `account-saved-compact-ru-dark-1440.png`, `account-saved-compact-ru-dark-390.png`, `account-saved-inspector-{ru,en}-dark-1440.png`, `account-saved-inspector-ru-light-1440.png`, `account-saved-filter-ru-dark-1440.png`, `account-saved-empty-ru-dark-1440.png`, `account-filters-ru-dark-390.png`, `account-bookmarks-{ru,en}-dark-1440.png`, `account-bookmarks-ru-light-1440.png`, `account-bookmark-dialog-ru-dark-1440.png`, `account-notes-{ru,en}-dark-1440.png`, `account-notes-ru-dark-390.png`, `account-note-preview-ru-dark-1440.png`, `account-links-{ru,en}-dark-1440.png`, `account-settings-{ru,en}-dark-1440.png`, `account-settings-ru-light-1440.png`, `account-settings-ru-dark-390.png`, `account-share-dialog-ru-dark-1440.png`; ревизии — `revisions-split-{ru,en}-dark-1440.png`, `revisions-split-en-light-1440.png`, `revisions-split-ru-light-1440.png`, `revisions-split-ru-dark-390.png`, `revisions-inline-{ru,en}-dark-1440.png`, `revisions-inline-ru-light-1440.png`, `revisions-expanded-ru-dark-1440.png`, `revisions-compare-v1-{ru,en}-dark-1440.png`, `revisions-preview-ru-dark-1440.png`, `revisions-snapshot-{ru,en}-dark-1440.png`, `revisions-snapshot-ru-light-1440.png`, `revisions-snapshot-ru-dark-390.png`.
 
-### Финальный набор
+### Финальный набор RIVU-19 (после исправлений)
 
-- `renders/RIVU-19/after/` — полный финальный набор «до/после» (desktop/mobile, светлая/тёмная тема, EN/RU, критичные состояния), живой стенд и его URL/креды готовит поток RIVU-19. На момент подготовки этого handoff каталог ещё не сформирован (поток в работе); при приёмке проверяйте `renders/RIVU-19/after/` и отчёт `reports/RIVU-19.md`.
+- `renders/RIVU-19/after/` — **198 PNG + `manifest.json`** (199 файлов): живые кадры стенда `127.0.0.1:8090` на `f58a777` в 4 ширинах (1440/1280/820/390), dark/light, RU/EN, guest/`mike`; покрыты все экраны B.2 — home, view (code/markdown/link/encrypted/quiet), edit (split/mobile/fullscreen/encrypted), confirm burn, success, auth, search, about, account (saved/compact/inspector/filter/empty/bookmarks/notes/links/settings/share), revisions (split/inline/compare/snapshot), PWA offline, а также исправленные состояния: HTML error-страницы 403/404/405/410/429, пустые формы, длинные строки/заголовки, 390px без overflow.
+- `renders/RIVU-19/compare/` — **30 PNG «до → после»** (нормализованы по высоте; ключевые состояния: 404/403/410/429, пустая публикация/редактор/вход/регистрация, контраст `--faint`/`--ok`/токенов кода, 390px overflow, topbar `/edit`, чекбоксы задач, PWA offline).
+- «До» — `renders/RIVU-7/current/` (31 PNG); сравнение `view-link-dark` не делается (внешний редирект). Живой стенд для приёмки — §2.4; полный отчёт — `reports/RIVU-19.md`. Набор RIVU-19 — финальный; кадры RIVU-16/18 сохранены как история фаз A/B.
 
 ### Дизайн B.2 «Refined Workbench» — чем отличается от старого шаблонного подхода
 
@@ -351,7 +369,8 @@ B.2 «Refined Workbench» (выбран владельцем из трёх ко�
 | Импорт/экспорт | формат v2 (`version: 2`, `manifest.excluded`/`notes`), v1 импортируется; транзакционность, лимиты, отчёт конфликтов | `app/transfer.py`, D-08/README |
 | Ревизии | `event` created/saved/toggled; toggle пишет ревизию; история не обрезается; метрики `scripts/revision_metrics.py` | `docs/revisions.md`, D-05 |
 | Reserved slugs | 21 top-level маршрут; legacy-конфликты через `/raw` + переименование | `app/config.py`, D-14/README |
-| PWA | `/sw.js` scope `/`, кэш только `/static/` с версией из `?v=`, offline-заглушка, PNG-иконки | `app/static/sw.js`, `manifest.json`, D-04 |
+| PWA | `/sw.js` scope `/`, кэш только `/static/` с версией из `?v=`, offline-заглушка, PNG-иконки; палитра manifest/offline приведена к B.2 (`#10171b`) в RIVU-19 | `app/static/sw.js`, `manifest.json`, `offline.html`, D-04 |
+| UX-фиксы RIVU-19 | (1) пустые поля publish/edit/login/register/bookmark/note → локализованная ошибка формы (`Form(default="")`) вместо 422 JSON; (2) браузерные 404/403/405/410/429 → HTML `error.html` через `StarletteHTTPException`-обработчик, JSON сохранён для `Accept: application/json`/`/api/`/`/raw/`; (3) контраст AA ≥4.73:1 (`--faint`, `--ok`, `--kind-link-ink`, `--code-faint`, `--tok-c`); (4) overflow 390px и обрезание topbar `/edit` (`screen-edit`); (5) `aria-label` чекбоксов задач; (6) PWA-палитра B.2 | `app/main.py`, `app/i18n.py`, `app/routers/{paste,account,auth}_routes.py`, `app/task_lists.py`, `app/templates/edit.html`, `app/static/{styles.css,manifest.json,offline.html}`, `tests/test_error_pages.py`, `tests/test_tasks.py` |
 | Схема/UTC | `visibility`, `session_version`, `session_epoch`, булевы default, `TIMESTAMPTZ` на PG; Alembic обязателен до старта; runtime-DDL удалён | `migrations/`, `app/database.py`, D-13 |
 
 ### 5.2. Известные ограничения и остаточный долг
@@ -364,7 +383,7 @@ B.2 «Refined Workbench» (выбран владельцем из трёх ко�
 - **PDF:** только текст, без подсветки/Markdown; редкие глифы — replacement/ASCII-fallback.
 - **PWA:** нет полного offline; кэшируется только статика.
 - **Legacy-хвосты:** `marked.min.js` в vendor не подключается (кандидат на удаление); старый комментарий «bleach pipeline» в `app.js`; неотслеживаемые SVG в основном клоне владельца (CM-41); `PUBLIC_BASE_URL` рекомендуется в production (без него синтаксически валидный подменённый `Host` может влиять на ссылки поиска, хотя кривой Host отклоняется).
-- **RIVU-19** — финальная браузерная верификация/скриншоты/живой стенд ещё в работе на момент этого handoff.
+- **Авто-ревью Capy на PR #19** не завершилось из-за `insufficient_credits` (findings не записаны); перезапустить при доступных кредитах или проверить diff PR #19 (12 файлов, `+344/−38`) вручную. RIVU-19-код смержен (`db5a6f5`), открытых дефектов по нему нет.
 
 ### 5.3. Риски обновления (с существующей установки)
 
@@ -380,8 +399,8 @@ B.2 «Refined Workbench» (выбран владельцем из трёх ко�
 
 ### 5.4. План следующих шагов
 
-1. **Владелец:** ознакомиться с handoff, матрицей и решениями; принять решения по лицензии проекта (CM-43) и остаточному Pillow CVE (CM-44); проверить живой стенд/скриншоты RIVU-19 (когда поток завершится).
-2. **RIVU-19:** завершить фазу C — финальные скриншоты в `renders/RIVU-19/after`, живой стенд для владельца, фиксы найденных дефектов (при наличии — отдельным PR в `revitalization` и строкой в матрице/разделе ревью слайсов).
+1. **Владелец:** ознакомиться с handoff, матрицей и решениями; принять решения по лицензии проекта (CM-43) и остаточному Pillow CVE (CM-44); проверить живой стенд `http://127.0.0.1:8090` (`mike / rivulet-demo-2026`, §2.4) и скриншоты `renders/RIVU-19/after/` + `renders/RIVU-19/compare/`.
+2. **RIVU-19:** выполнен и смержен (PR #19, `db5a6f5`; 6 дефектов, 10 тестов, 198+30 скриншотов, стенд). Осталось: перезапустить авто-ревью Capy на PR #19 при доступных кредитах или проверить его diff вручную (12 файлов, `+344/−38`).
 3. **Независимый аудит Джеммы:** проверить реализацию по исходным отчётам, diff, сценарию обновления legacy-базы (rehearsal в CI + локально на копии) и фактическому UI; замечания аудита разобрать до мержа.
 4. **После одобрения владельцем:** снять draft с PR #5, смержить `revitalization` → `main` (CI зелёный, ожидаемые ревью без открытых findings), проверить публикацию multi-arch образа в GHCR. Перед production-обновлением — backup, проверенный restore, `alembic upgrade head` (или автоматически через entrypoint), проверка `/healthz` и ключевых slug, мониторинг логов.
 5. **После релиза:** отслеживать выход фикса Pillow и обновить lock (`uv pip compile ... --generate-hashes --universal`); при росте лимитов контента добавить общий бюджет шагов Myers/SequenceMatcher; при необходимости multi-worker — внешний rate limiter; удалить неиспользуемый `marked.min.js`; убрать неотслеживаемые SVG в основном клоне владельца.
