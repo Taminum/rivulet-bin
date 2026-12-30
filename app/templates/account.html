@@ -1,535 +1,848 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_search, icon_close, icon_warning, icon_lock %}
+
+{% block body_class %}screen-workbench{% endblock %}
+{% block app_class %}is-fixed{% endblock %}
+{% block main_class %}{% endblock %}
+
+{% block topbar_crumb %}<b>{{ t("site.profile") }}</b> <span class="crumb-sep">/</span> @{{ current_user.username }}{% endblock %}
+{% block topbar_actions %}{% endblock %}
+
+{% macro post_hidden_inputs() -%}
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<input type="hidden" name="tab" value="{{ account_tab }}">
+<input type="hidden" name="filter_tag" value="{{ active_tag or '' }}">
+<input type="hidden" name="filter_search" value="{{ active_search }}">
+<input type="hidden" name="filter_created" value="{{ active_created or '' }}">
+<input type="hidden" name="filter_month" value="{{ active_month or '' }}">
+<input type="hidden" name="filter_page" value="{{ pagination.page if pagination.page > 1 else '' }}">
+<input type="hidden" name="filter_sort" value="{{ active_sort }}">
+{%- endmacro %}
+
+{% macro tag_links(item) -%}
+{% if item.tags %}
+<div class="chips">
+    {% for tag_link in item.tag_links %}<a class="tag-pill tag-pill-link{% if tag_link.is_active %} is-active{% endif %}" href="{{ tag_link.url }}">#{{ tag_link.tag }}</a>{% endfor %}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{% macro plain_tags(item) -%}
+{% for tag in item.tags %}<span class="tag">#{{ tag }}</span>{% endfor %}
+{%- endmacro %}
+
+{% macro tags_button(item, action, slug, title, cls="btn sm ghost") -%}
+<button class="{{ cls }}" type="button" data-tags-open data-tags-action="{{ action }}" data-tags-slug="{{ slug }}" data-tags-title="{{ title }}" data-tags-value="{% if item.tags %}{% for tag in item.tags %}#{{ tag }} {% endfor %}{% endif %}" data-tags-tab="{{ account_tab }}" data-tags-filter="{{ active_tag or '' }}">{{ t("common.tags") }}</button>
+{%- endmacro %}
+
+{% macro bookmark_edit_button(item, label, cls="btn sm ghost") -%}
+<button class="{{ cls }}" type="button" data-bookmark-open data-bookmark-mode="edit" data-bookmark-filter="{{ active_tag or '' }}" data-bookmark-action="/account/bookmarks/{{ item.bookmark.id }}" data-bookmark-heading="{{ t('common.edit') }}" data-bookmark-caption="{{ item.display_url }}" data-bookmark-value-title="{{ item.bookmark.title or '' }}" data-bookmark-value-url="{{ item.bookmark.url }}" data-bookmark-value-description="{{ item.bookmark.description or '' }}" data-bookmark-value-tags="{% if item.tags %}{% for tag in item.tags %}#{{ tag }} {% endfor %}{% endif %}">{{ label }}</button>
+{%- endmacro %}
+
+{% macro note_open_button(item, label, cls="btn sm soft") -%}
+<button class="{{ cls }}" type="button" data-note-open data-note-filter="{{ active_tag or '' }}" data-note-value-title="{{ item.note.title or '' }}" data-note-action="/account/notes/{{ item.note.id }}" data-note-heading="{{ t('account.edit_note') }}" data-note-value-content="{{ item.note.content }}" data-note-value-tags="{% if item.tags %}{% for tag in item.tags %}#{{ tag }} {% endfor %}{% endif %}">{{ label }}</button>
+{%- endmacro %}
+
+{% macro note_preview_button(item, cls="btn sm ghost") -%}
+<button class="{{ cls }}" type="button" data-note-preview-open data-note-id="{{ item.note.id }}" data-note-preview-title="{{ item.display_title }}" data-note-preview-meta="{{ t('common.lines_count', count=item.line_count) }}, {{ t('common.chars_count', count=item.char_count) }}" data-note-preview-updated="{{ item.updated_at.strftime('%Y-%m-%d %H:%M') if item.updated_at else t('common.just_now') }}">{{ t("common.preview") }}</button>
+{%- endmacro %}
+
+{% macro paste_menu(item) -%}
+<div class="menu" data-menu role="menu">
+    <a class="menu-item" role="menuitem" href="/raw/{{ item.paste.slug }}">{{ t("common.raw") }}</a>
+    <a class="menu-item" role="menuitem" href="{{ item.pdf_url }}" target="_blank" rel="noreferrer">{{ t("common.pdf") }}</a>
+    <button type="button" role="menuitem" data-share-open data-share-title="{{ item.paste.title or item.paste.slug }}" data-share-slug="{{ item.paste.slug }}" data-share-public-url="{{ item.public_url }}" data-share-raw-url="{{ item.raw_url }}" data-share-edit-url="{{ item.share_edit_url }}" data-share-has-raw="{{ 'true' if not item.paste.is_url else 'false' }}">{{ t("common.share") }}</button>
+    {% if item.can_manage_tags %}
+    {{ tags_button(item, "/account/tags/" ~ item.paste.slug, item.paste.slug, item.paste.title or item.paste.slug, "menu-item") }}
+    {% endif %}
+    <a class="menu-item" role="menuitem" href="{{ item.changes_url }}">{{ t("account.menu_history") }}</a>
+    {% if item.can_delete %}
+    <div class="msep" role="separator"></div>
+    <form method="post" action="/account/delete/{{ item.paste.slug }}" data-delete-form data-delete-label="{{ item.paste.title or item.paste.slug }}">
+        {{ post_hidden_inputs() }}
+        <button class="danger" type="submit" role="menuitem">{{ t("common.delete") }}</button>
+    </form>
+    {% endif %}
+</div>
+{%- endmacro %}
+
+{% macro bookmark_menu(item) -%}
+<div class="menu" data-menu role="menu">
+    {{ bookmark_edit_button(item, t("common.edit"), "menu-item") }}
+    {{ tags_button(item, "/account/bookmarks/" ~ item.bookmark.id ~ "/tags", "bookmark-" ~ item.bookmark.id, item.display_title, "menu-item") }}
+    <div class="msep" role="separator"></div>
+    <form method="post" action="/account/bookmarks/{{ item.bookmark.id }}/delete" data-delete-form data-delete-label="{{ item.display_title }}">
+        {{ post_hidden_inputs() }}
+        <button class="danger" type="submit" role="menuitem">{{ t("common.delete") }}</button>
+    </form>
+</div>
+{%- endmacro %}
+
+{% macro note_menu(item) -%}
+<div class="menu" data-menu role="menu">
+    {{ note_open_button(item, t("common.edit"), "menu-item") }}
+    {{ note_preview_button(item, "menu-item") }}
+    {{ tags_button(item, "/account/notes/" ~ item.note.id ~ "/tags", "note-" ~ item.note.id, item.display_title, "menu-item") }}
+    <div class="msep" role="separator"></div>
+    <form method="post" action="/account/notes/{{ item.note.id }}/delete" data-delete-form data-delete-label="{{ item.display_title }}">
+        {{ post_hidden_inputs() }}
+        <button class="danger" type="submit" role="menuitem">{{ t("common.delete") }}</button>
+    </form>
+</div>
+{%- endmacro %}
+
+{% macro paste_card(item) -%}
+<article class="account-card" data-kind="paste" data-slug="{{ item.paste.slug }}" data-id="{{ item.paste.slug }}" data-date="{{ item.date_value }}" data-tags="{{ item.tags|join(' ') }}" data-search="{{ item.search_text }}">
+    <div class="acard-prev">
+        <div class="acard-top">
+            <span class="kind {{ item.kind_class }}">{{ item.kind_label }}</span>
+            <span class="acard-state">{% if item.is_shared %}{{ t("account.shared_badge") }}{% else %}<i class="dot"></i>{{ item.visibility_label }}{% endif %}</span>
+        </div>
+        <div class="acard-prev-body">
+            {% if item.preview_kind == "link" %}
+            <span class="pv-link"><b>{{ t("account.shortened_link") }}</b> {{ item.preview_text }}</span>
+            {% elif item.preview_html %}
+            <pre class="pv-code">{{ item.preview_html }}</pre>
+            {% else %}
+            <div class="pv-p">{{ item.preview_text }}</div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="acard-body">
+        <div class="acard-title"><strong>{{ item.paste.title or item.paste.slug }}</strong></div>
+        <div class="acard-meta"><span class="mono">{{ item.paste.slug }}</span> · {% if item.revision_count %}{{ t("account.meta_edits", count=item.revision_count) }} · {% endif %}{{ t("account.meta_views", count=item.view_count) }} · {{ item.updated_at.strftime('%d.%m.%Y') if item.updated_at else t('common.just_now') }}</div>
+        <div class="acard-meta">{{ t("common.created_by", user=item.creator_label) }}{% if item.last_editor_label != item.creator_label %} · {{ t("common.last_edited_by", user=item.last_editor_label) }}{% endif %}</div>
+        {{ tag_links(item) }}
+        {% if item.slug_conflict %}
+        <p class="message error account-slug-warning">{{ t("account.reserved_slug_warning", slug=item.paste.slug) }} <a href="{{ item.raw_url }}">{{ t("common.raw") }}</a> · <a href="{{ item.edit_url }}">{{ t("common.rename") }}</a></p>
+        {% endif %}
+    </div>
+    <div class="acard-foot">
+        <a class="btn sm soft" href="{{ item.view_url }}">{{ t("common.open") }}</a>
+        <a class="btn sm ghost" href="{{ item.edit_url }}">{{ t("common.edit") }}</a>
+        <span class="spacer"></span>
+        <button class="icon-btn bordered" type="button" data-menu-toggle aria-label="{{ t('account.actions') }}" aria-expanded="false">···</button>
+        {{ paste_menu(item) }}
+    </div>
+</article>
+{%- endmacro %}
+
+{% macro paste_row(item) -%}
+<div class="acc-row" data-kind="paste" data-slug="{{ item.paste.slug }}" data-id="{{ item.paste.slug }}" data-date="{{ item.date_value }}" data-tags="{{ item.tags|join(' ') }}" data-search="{{ item.search_text }}" role="option" tabindex="0" aria-selected="false">
+    <span class="kbox {{ item.kind_class }}">{{ item.kind_short }}</span>
+    <span class="ct"><strong>{{ item.paste.title or item.paste.slug }}</strong><span>{{ item.paste.slug }}{% if item.revision_count %} · {{ t("account.meta_edits", count=item.revision_count) }}{% endif %} · {{ t("account.meta_views", count=item.view_count) }}{% if item.is_shared %} · {{ t("account.shared_badge") }}{% endif %}</span></span>
+    <span class="ctags">{{ plain_tags(item) }}</span>
+    <span class="cdate">{{ item.updated_at.strftime('%d.%m.%Y') if item.updated_at else t('common.just_now') }}</span>
+    <span class="cactions">
+        <a class="btn sm soft" href="{{ item.view_url }}">{{ t("common.open") }}</a>
+        <a class="btn sm ghost" href="{{ item.edit_url }}">{{ t("common.edit") }}</a>
+        <button class="icon-btn bordered" type="button" data-menu-toggle aria-label="{{ t('account.actions') }}" aria-expanded="false">···</button>
+        {{ paste_menu(item) }}
+    </span>
+</div>
+{%- endmacro %}
+
+{% macro bookmark_card(item) -%}
+<article class="account-card" data-kind="bookmark" data-slug="bookmark-{{ item.bookmark.id }}" data-id="bookmark-{{ item.bookmark.id }}" data-date="{{ item.date_value }}" data-tags="{{ item.tags|join(' ') }}" data-search="{{ item.search_text }}">
+    <div class="acard-prev bm-prev">
+        <div class="acard-top">
+            <span class="kind link">{{ t("account.bookmark") }}</span>
+            <span class="acard-state">{{ t("common.private") }}</span>
+        </div>
+        <div class="acard-prev-body">
+            <span class="bm-host">{{ item.host }}</span>
+            <div class="bm-title">{{ item.display_title }}</div>
+            <div class="bm-url">{{ item.display_url }}</div>
+        </div>
+    </div>
+    <div class="acard-body">
+        {% if item.bookmark.description %}<div class="acard-meta">{{ item.bookmark.description }}</div>{% endif %}
+        <div class="acard-meta"><span class="mono">{{ item.display_url }}</span> · {{ item.updated_at.strftime('%d.%m.%Y') if item.updated_at else t('common.just_now') }}</div>
+        {{ tag_links(item) }}
+    </div>
+    <div class="acard-foot">
+        {% if item.safe_url %}
+        <a class="btn sm soft" href="{{ item.safe_url }}" target="_blank" rel="noreferrer">{{ t("common.open") }} ↗</a>
+        {% else %}
+        <span class="mini-note">{{ t("error.unsafe_link_short") }}</span>
+        {% endif %}
+        {{ bookmark_edit_button(item, t("common.edit"), "btn sm ghost") }}
+        <span class="spacer"></span>
+        <button class="icon-btn bordered" type="button" data-menu-toggle aria-label="{{ t('account.actions') }}" aria-expanded="false">···</button>
+        {{ bookmark_menu(item) }}
+    </div>
+</article>
+{%- endmacro %}
+
+{% macro bookmark_row(item) -%}
+<div class="acc-row" data-kind="bookmark" data-slug="bookmark-{{ item.bookmark.id }}" data-id="bookmark-{{ item.bookmark.id }}" data-date="{{ item.date_value }}" data-tags="{{ item.tags|join(' ') }}" data-search="{{ item.search_text }}" role="option" tabindex="0" aria-selected="false">
+    <span class="kbox link">LNK</span>
+    <span class="ct"><strong>{{ item.display_title }}</strong><span>{{ item.host }} · {{ item.display_url }}</span></span>
+    <span class="ctags">{{ plain_tags(item) }}</span>
+    <span class="cdate">{{ item.updated_at.strftime('%d.%m.%Y') if item.updated_at else t('common.just_now') }}</span>
+    <span class="cactions">
+        {% if item.safe_url %}<a class="btn sm soft" href="{{ item.safe_url }}" target="_blank" rel="noreferrer">{{ t("common.open") }} ↗</a>{% endif %}
+        {{ bookmark_edit_button(item, t("common.edit"), "btn sm ghost") }}
+        <button class="icon-btn bordered" type="button" data-menu-toggle aria-label="{{ t('account.actions') }}" aria-expanded="false">···</button>
+        {{ bookmark_menu(item) }}
+    </span>
+</div>
+{%- endmacro %}
+
+{% macro note_card(item) -%}
+<article class="account-card" data-kind="note" data-slug="note-{{ item.note.id }}" data-id="note-{{ item.note.id }}" data-date="{{ item.date_value }}" data-tags="{{ item.tags|join(' ') }}" data-search="{{ item.search_text }}">
+    <div class="acard-prev note-prev">
+        <div class="acard-top">
+            <span class="kind md">{{ t("account.note") }}</span>
+            <span class="acard-state">{{ t("common.private") }}</span>
+        </div>
+        <div class="acard-prev-body">
+            <div class="account-note-rich" data-note-id="{{ item.note.id }}" data-csrf-token="{{ csrf_token }}">{{ item.preview_html }}</div>
+        </div>
+    </div>
+    <div class="acard-body">
+        <div class="acard-title"><strong>{{ item.display_title }}</strong></div>
+        <div class="acard-meta">{{ t("account.note") }} · {{ t("common.lines_count", count=item.line_count) }} · {{ t("common.chars_count", count=item.char_count) }} · {{ item.updated_at.strftime('%d.%m.%Y') if item.updated_at else t('common.just_now') }}</div>
+        {{ tag_links(item) }}
+    </div>
+    <div class="acard-foot">
+        {{ note_open_button(item, t("common.open"), "btn sm soft") }}
+        {{ note_preview_button(item, "btn sm ghost") }}
+        {{ tags_button(item, "/account/notes/" ~ item.note.id ~ "/tags", "note-" ~ item.note.id, item.display_title, "btn sm ghost") }}
+        <span class="spacer"></span>
+        <button class="icon-btn bordered" type="button" data-menu-toggle aria-label="{{ t('account.actions') }}" aria-expanded="false">···</button>
+        {{ note_menu(item) }}
+    </div>
+    <div class="account-note-preview-payload" hidden data-note-preview-payload>{{ item.content_html }}</div>
+</article>
+{%- endmacro %}
+
+{% macro note_row(item) -%}
+<div class="acc-row" data-kind="note" data-slug="note-{{ item.note.id }}" data-id="note-{{ item.note.id }}" data-date="{{ item.date_value }}" data-tags="{{ item.tags|join(' ') }}" data-search="{{ item.search_text }}" role="option" tabindex="0" aria-selected="false">
+    <span class="kbox md">NOTE</span>
+    <span class="ct"><strong>{{ item.display_title }}</strong><span>{{ t("account.note") }} · {{ t("common.lines_count", count=item.line_count) }} · {{ t("common.chars_count", count=item.char_count) }}</span></span>
+    <span class="ctags">{{ plain_tags(item) }}</span>
+    <span class="cdate">{{ item.updated_at.strftime('%d.%m.%Y') if item.updated_at else t('common.just_now') }}</span>
+    <span class="cactions">
+        {{ note_open_button(item, t("common.open"), "btn sm soft") }}
+        {{ tags_button(item, "/account/notes/" ~ item.note.id ~ "/tags", "note-" ~ item.note.id, item.display_title, "btn sm ghost") }}
+        <button class="icon-btn bordered" type="button" data-menu-toggle aria-label="{{ t('account.actions') }}" aria-expanded="false">···</button>
+        {{ note_menu(item) }}
+    </span>
+</div>
+{%- endmacro %}
 
 {% block content %}
-<section class="page-titlebar">
-    <div>
-        <p class="eyebrow">{{ t("site.profile") }}</p>
-        <h1>@{{ current_user.username }}</h1>
-        <p class="meta-line">
-            <span>{{ owned_count }} {{ t("account.meta_saved") }}</span>
-            <span>{{ shared_count }} {{ t("account.meta_shared") }}</span>
-            <span>{{ bookmark_count }} {{ t("account.meta_bookmarks") }}</span>
-            <span>{{ note_count }} {{ t("account.meta_notes") }}</span>
-            <span>{{ short_link_count }} {{ t("account.meta_short_links") }}</span>
-            <span>{{ t("account.meta_created", value=(current_user.created_at.strftime('%Y-%m-%d %H:%M') if current_user.created_at else t('common.just_now'))) }}</span>
-        </p>
-    </div>
-    <div class="view-actions account-toolbar">
-        <div class="account-sections" role="tablist" aria-label="{{ t('site.profile') }}">
-            <a class="nav-button account-section-link {% if account_tab == 'saved' %}is-active{% endif %}" href="{{ saved_tab_url }}" aria-current="{% if account_tab == 'saved' %}page{% else %}false{% endif %}">{{ t("account.section_saved") }}<span>{{ owned_count }}</span></a>
-            <a class="nav-button account-section-link {% if account_tab == 'shared' %}is-active{% endif %}" href="{{ shared_tab_url }}" aria-current="{% if account_tab == 'shared' %}page{% else %}false{% endif %}">{{ t("account.section_shared") }}<span>{{ shared_count }}</span></a>
-            <a class="nav-button account-section-link {% if account_tab == 'bookmarks' %}is-active{% endif %}" href="{{ bookmarks_tab_url }}" aria-current="{% if account_tab == 'bookmarks' %}page{% else %}false{% endif %}">{{ t("account.section_bookmarks") }}<span>{{ bookmark_count }}</span></a>
-            <a class="nav-button account-section-link {% if account_tab == 'notes' %}is-active{% endif %}" href="{{ notes_tab_url }}" aria-current="{% if account_tab == 'notes' %}page{% else %}false{% endif %}">{{ t("account.section_notes") }}<span>{{ note_count }}</span></a>
-            <a class="nav-button account-section-link {% if account_tab == 'links' %}is-active{% endif %}" href="{{ links_tab_url }}" aria-current="{% if account_tab == 'links' %}page{% else %}false{% endif %}">{{ t("account.section_links") }}<span>{{ short_link_count }}</span></a>
+<section class="acc" data-account-layout data-account-sidebar-collapsed="false" data-inspector-data='{{ inspector_data|tojson }}'>
+    <div class="acc-head">
+        <div>
+            <h1>{{ t("account.catalog_title", username=current_user.username) }}</h1>
+            <div class="sub">
+                <b>{{ owned_count }} {{ t("account.meta_saved") }}</b> · {{ shared_count }} {{ t("account.meta_shared") }} · {{ bookmark_count }} {{ t("account.meta_bookmarks") }} · {{ note_count }} {{ t("account.meta_notes") }} · {{ short_link_count }} {{ t("account.meta_short_links") }} · {{ t("account.meta_created", value=(current_user.created_at.strftime('%Y-%m-%d %H:%M') if current_user.created_at else t('common.just_now'))) }}
+            </div>
         </div>
-        {% if show_account_view_toggle %}
-        <div class="account-view-toggle" role="group" aria-label="Profile layout">
-            <button class="nav-button account-view-button" type="button" data-account-view-toggle data-view="cards" data-active="true" aria-pressed="true">{{ t("account.cards") }}</button>
-            <button class="nav-button account-view-button" type="button" data-account-view-toggle data-view="list" data-active="false" aria-pressed="false">{{ t("account.list") }}</button>
-        </div>
-        {% endif %}
         {% if show_create_item_button %}
         {% if account_tab == 'bookmarks' %}
-        <button class="button primary" type="button" data-bookmark-open-new data-bookmark-heading="{{ t('account.new_bookmark') }}">{{ t("account.new_bookmark") }}</button>
+        <button class="btn primary" type="button" data-bookmark-open-new data-bookmark-heading="{{ t('account.new_bookmark') }}" data-bookmark-filter="{{ active_tag or '' }}">+ {{ t("account.new_bookmark") }}</button>
         {% elif account_tab == 'notes' %}
-        <button class="button primary" type="button" data-note-open-new data-note-heading="{{ t('account.new_note') }}">{{ t("account.new_note") }}</button>
+        <button class="btn primary" type="button" data-note-open-new data-note-heading="{{ t('account.new_note') }}" data-note-filter="{{ active_tag or '' }}">+ {{ t("account.new_note") }}</button>
         {% else %}
-        <a class="button primary" href="{{ create_item_url }}">{{ create_item_label }}</a>
+        <a class="btn primary" href="{{ create_item_url }}">+ {{ create_item_label }}</a>
         {% endif %}
         {% endif %}
     </div>
-</section>
 
-{% if account_message %}
-<p class="message success">{{ account_message }}</p>
-{% endif %}
+    <div class="acc-tabs-row">
+        <div class="seg-tabs" role="tablist" aria-label="{{ t('account.tabs_label') }}">
+            <a class="seg-tab{% if account_tab == 'saved' %} is-on{% endif %}" role="tab" aria-selected="{{ 'true' if account_tab == 'saved' else 'false' }}" href="{{ saved_tab_url }}">{{ t("account.section_saved") }} <em>{{ owned_count }}</em></a>
+            <a class="seg-tab{% if account_tab == 'shared' %} is-on{% endif %}" role="tab" aria-selected="{{ 'true' if account_tab == 'shared' else 'false' }}" href="{{ shared_tab_url }}">{{ t("account.section_shared") }} <em>{{ shared_count }}</em></a>
+            <a class="seg-tab{% if account_tab == 'bookmarks' %} is-on{% endif %}" role="tab" aria-selected="{{ 'true' if account_tab == 'bookmarks' else 'false' }}" href="{{ bookmarks_tab_url }}">{{ t("account.section_bookmarks") }} <em>{{ bookmark_count }}</em></a>
+            <a class="seg-tab{% if account_tab == 'notes' %} is-on{% endif %}" role="tab" aria-selected="{{ 'true' if account_tab == 'notes' else 'false' }}" href="{{ notes_tab_url }}">{{ t("account.section_notes") }} <em>{{ note_count }}</em></a>
+            <a class="seg-tab{% if account_tab == 'links' %} is-on{% endif %}" role="tab" aria-selected="{{ 'true' if account_tab == 'links' else 'false' }}" href="{{ links_tab_url }}">{{ t("account.section_links") }} <em>{{ short_link_count }}</em></a>
+            <a class="seg-tab{% if account_tab == 'settings' %} is-on{% endif %}" role="tab" aria-selected="{{ 'true' if account_tab == 'settings' else 'false' }}" href="{{ settings_tab_url }}">{{ t("account.section_settings") }}</a>
+        </div>
+        {% if show_account_view_toggle %}
+        <div class="seg-toggle account-view-toggle" role="group" aria-label="{{ t('account.layout') }}">
+            <button class="is-on" type="button" data-account-view-toggle data-view="cards" aria-pressed="true">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><rect x="2" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="2" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9" width="5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/></svg>
+                {{ t("account.cards") }}
+            </button>
+            <button type="button" data-account-view-toggle data-view="compact" aria-pressed="false">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false"><path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+                {{ t("account.compact") }}
+            </button>
+        </div>
+        {% endif %}
+    </div>
 
-{% if account_tab == 'settings' %}
-<section class="account-settings-grid">
-    <article class="surface account-settings-card account-settings-card-preferences">
-        <p class="eyebrow">{{ t("settings.preferences_eyebrow") }}</p>
-        <h2>{{ t("settings.preferences_title") }}</h2>
-        <p class="mini-note">{{ t("settings.preferences_copy") }}</p>
-        {% if settings_error %}<p class="message error">{{ settings_error }}</p>{% endif %}
+    {% if account_message %}
+    <p class="message success acc-message" role="status">{{ account_message }}</p>
+    {% endif %}
 
-        <form method="post" action="/account/settings/preferences" class="auth-form account-settings-form" data-preferences-form>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <div class="account-settings-fields">
-                <label class="auth-field">
-                    <span>{{ t("common.language") }}</span>
-                    <select name="preferred_language">
-                        {% for value, label in language_options %}
-                        <option value="{{ value }}" {% if settings_form_values.preferred_language == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-                <label class="auth-field">
-                    <span>{{ t("common.theme") }}</span>
-                    <select name="theme_preference">
-                        {% for value, label in theme_options %}
-                        <option value="{{ value }}" {% if settings_form_values.theme_preference == value %}selected{% endif %}>{{ label }}</option>
-                        {% endfor %}
-                    </select>
-                </label>
-                <label class="auth-field">
-                    <span>{{ t("settings.code_theme") }}</span>
-                    <select name="pygments_theme" data-pygments-theme-select>
+    {% if account_tab == 'settings' %}
+    <div class="acc-settings">
+        <div class="settings-grid">
+            <article class="set-card account-settings-card account-settings-card-preferences">
+                <h3>{{ t("settings.preferences_title") }}</h3>
+                <p class="desc">{{ t("settings.preferences_copy") }}</p>
+                {% if settings_error %}<p class="message error">{{ settings_error }}</p>{% endif %}
+
+                <form method="post" action="/account/settings/preferences" class="auth-form account-settings-form" data-preferences-form>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <div class="set-fields account-settings-fields">
+                        <label class="set-field">
+                            <span>{{ t("common.language") }}</span>
+                            <select name="preferred_language">
+                                {% for value, label in language_options %}
+                                <option value="{{ value }}" {% if settings_form_values.preferred_language == value %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                        <label class="set-field">
+                            <span>{{ t("common.theme") }}</span>
+                            <select name="theme_preference">
+                                {% for value, label in theme_options %}
+                                <option value="{{ value }}" {% if settings_form_values.theme_preference == value %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                        <label class="set-field">
+                            <span>{{ t("settings.code_theme") }}</span>
+                            <select name="pygments_theme" data-pygments-theme-select>
+                                {% for preview in pygments_theme_previews %}
+                                <option value="{{ preview.name }}" {% if settings_form_values.pygments_theme == preview.name %}selected{% endif %}>{{ preview.name }}</option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                    </div>
+                    <div class="set-field palette-field">
+                        <span>{{ t("settings.palette") }}</span>
+                        <div class="seg-toggle palette-toggle" role="group" aria-label="{{ t('settings.palette') }}">
+                            <button type="button" class="is-on" data-palette-set="classic" aria-pressed="true">{{ t("palette.classic") }}</button>
+                            <button type="button" data-palette-set="workbench" aria-pressed="false">{{ t("palette.workbench") }}</button>
+                        </div>
+                        <p class="mini-note">{{ t("settings.palette_hint") }}</p>
+                    </div>
+                    <div class="pygments-preview-stack">
                         {% for preview in pygments_theme_previews %}
-                        <option value="{{ preview.name }}" {% if settings_form_values.pygments_theme == preview.name %}selected{% endif %}>{{ preview.name }}</option>
+                        {% if preview.css %}<style>{{ preview.css }}</style>{% endif %}
+                        <div class="pygments-preview code-view" id="pyg-preview-{{ preview.name }}" data-pygments-preview="{{ preview.name }}" {% if settings_form_values.pygments_theme != preview.name %}hidden{% endif %}>
+                            {% for line in preview.lines %}
+                            <code class="line-code">{{ line.html }}</code>
+                            {% endfor %}
+                        </div>
                         {% endfor %}
-                    </select>
-                </label>
+                    </div>
+                    <div class="set-actions account-settings-submit">
+                        <button type="submit" class="btn primary sm">{{ t("settings.save_preferences") }}</button>
+                    </div>
+                </form>
+            </article>
+
+            <div class="set-stack">
+                <article class="set-card account-settings-card">
+                    <h3>{{ t("settings.export_title") }}</h3>
+                    <p class="desc">{{ t("settings.export_copy") }}</p>
+                    <div class="set-actions account-settings-actions">
+                        <a class="btn sm soft" href="/account/export?section=all">{{ t("settings.export_all") }}</a>
+                        <a class="btn sm" href="/account/export?section=saved">{{ t("settings.export_saved") }}</a>
+                        <a class="btn sm" href="/account/export?section=shared">{{ t("settings.export_shared") }}</a>
+                        <a class="btn sm" href="/account/export?section=bookmarks">{{ t("settings.export_bookmarks") }}</a>
+                        <a class="btn sm" href="/account/export?section=notes">{{ t("settings.export_notes") }}</a>
+                        <a class="btn sm" href="/account/export?section=links">{{ t("settings.export_links") }}</a>
+                    </div>
+                </article>
+
+                <article class="set-card account-settings-card">
+                    <h3>{{ t("settings.import_title") }}</h3>
+                    <p class="desc">{{ t("settings.import_copy") }}</p>
+                    {% if import_error %}<p class="message error">{{ import_error }}</p>{% endif %}
+
+                    <form method="post" action="/account/import" enctype="multipart/form-data" class="auth-form account-settings-form">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                        <div class="set-fields account-settings-fields">
+                            <label class="set-field">
+                                <span>{{ t("settings.import_scope") }}</span>
+                                <select name="section">
+                                    <option value="all" {% if import_form_values.section == 'all' %}selected{% endif %}>{{ t("settings.import_scope_all") }}</option>
+                                    <option value="saved" {% if import_form_values.section == 'saved' %}selected{% endif %}>{{ t("settings.import_scope_saved") }}</option>
+                                    <option value="shared" {% if import_form_values.section == 'shared' %}selected{% endif %}>{{ t("settings.import_scope_shared") }}</option>
+                                    <option value="bookmarks" {% if import_form_values.section == 'bookmarks' %}selected{% endif %}>{{ t("settings.import_scope_bookmarks") }}</option>
+                                    <option value="notes" {% if import_form_values.section == 'notes' %}selected{% endif %}>{{ t("settings.import_scope_notes") }}</option>
+                                    <option value="links" {% if import_form_values.section == 'links' %}selected{% endif %}>{{ t("settings.import_scope_links") }}</option>
+                                </select>
+                            </label>
+                            <label class="set-field">
+                                <span>{{ t("settings.import_file") }}</span>
+                                <input type="file" name="archive" accept="application/json,.json" required>
+                            </label>
+                        </div>
+                        <p class="mini-note">{{ t("settings.import_hint") }}</p>
+                        <div class="set-actions account-settings-submit">
+                            <button type="submit" class="btn primary sm">{{ t("settings.import_button") }}</button>
+                        </div>
+                    </form>
+                </article>
             </div>
-            <div class="pygments-preview-stack">
-                {% for preview in pygments_theme_previews %}
-                {% if preview.css %}<style>{{ preview.css }}</style>{% endif %}
-                <div class="pygments-preview code-view" id="pyg-preview-{{ preview.name }}" data-pygments-preview="{{ preview.name }}" {% if settings_form_values.pygments_theme != preview.name %}hidden{% endif %}>
-                    {% for line in preview.lines %}
-                    <code class="line-code">{{ line.html }}</code>
+
+            <article class="set-card account-settings-card">
+                <h3>{{ t("settings.password_title") }}</h3>
+                <p class="desc">{{ t("settings.password_copy") }}</p>
+                {% if password_error %}<p class="message error">{{ password_error }}</p>{% endif %}
+
+                <form method="post" action="/account/settings/password" class="auth-form account-settings-form">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <div class="set-fields account-settings-fields">
+                        <label class="set-field">
+                            <span>{{ t("settings.current_password") }}</span>
+                            <input type="password" name="current_password" autocomplete="current-password" required>
+                        </label>
+                        <label class="set-field">
+                            <span>{{ t("settings.new_password") }}</span>
+                            <input type="password" name="new_password" minlength="8" autocomplete="new-password" required>
+                        </label>
+                        <label class="set-field">
+                            <span>{{ t("settings.confirm_new_password") }}</span>
+                            <input type="password" name="confirm_password" minlength="8" autocomplete="new-password" required>
+                        </label>
+                    </div>
+                    <div class="set-actions account-settings-submit">
+                        <button type="submit" class="btn primary sm">{{ t("settings.change_password") }}</button>
+                    </div>
+                </form>
+            </article>
+
+            <article class="set-card account-settings-card account-settings-card-danger">
+                <h3>{{ t("settings.account_title") }}</h3>
+                <p class="desc">{{ t("settings.account_copy") }}</p>
+                {% if account_delete_error %}<p class="message error">{{ account_delete_error }}</p>{% endif %}
+
+                <form method="post" action="/account/settings/delete" class="auth-form account-settings-form" data-delete-form data-delete-label="{{ current_user.username }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                    <div class="set-fields account-settings-fields">
+                        <label class="set-field">
+                            <span>{{ t("settings.current_password") }}</span>
+                            <input type="password" name="current_password" autocomplete="current-password" required>
+                        </label>
+                        <label class="set-field account-settings-confirm">
+                            <input type="checkbox" name="confirm_delete" value="yes" required>
+                            <span>{{ t("settings.account_confirm") }}</span>
+                        </label>
+                    </div>
+                    <div class="set-actions account-settings-submit">
+                        <button type="submit" class="btn danger sm">{{ t("settings.delete_account") }}</button>
+                    </div>
+                </form>
+            </article>
+        </div>
+    </div>
+    {% else %}
+    <div class="acc-grid">
+        <aside class="filters" data-account-sidebar aria-label="{{ t('site.filters') }}">
+            <div class="filters-head">
+                <strong>{{ t("site.filters") }}</strong>
+                <button class="link-btn" type="button" data-account-sidebar-toggle>{{ t("account.hide") }}</button>
+            </div>
+
+            <form method="get" action="/account" class="search-box" role="search">
+                <input type="hidden" name="tab" value="{{ account_tab }}">
+                {% if active_tag %}<input type="hidden" name="tag" value="{{ active_tag }}">{% endif %}
+                {% if active_created %}<input type="hidden" name="created" value="{{ active_created }}">{% endif %}
+                {% if active_month %}<input type="hidden" name="month" value="{{ active_month }}">{% endif %}
+                {% if active_sort != 'updated' %}<input type="hidden" name="sort" value="{{ active_sort }}">{% endif %}
+                {{ icon_search() }}
+                <input type="search" name="q" value="{{ active_search }}" placeholder="{{ search_placeholder }}" aria-label="{{ t('common.search') }}" autocomplete="off" data-account-search>
+                <button type="submit" class="icon-btn" aria-label="{{ t('common.search') }}">{{ icon_search() }}</button>
+            </form>
+
+            <div class="cal">
+                <div class="cal-head">
+                    <strong>{{ calendar_context.label }}</strong>
+                    <div class="cal-nav">
+                        <a class="cal-nav-btn" href="{{ calendar_context.previous_url }}" aria-label="{{ t('account.calendar_previous') }}">&lsaquo;</a>
+                        <a class="cal-nav-btn" href="{{ calendar_context.next_url }}" aria-label="{{ t('account.calendar_next') }}">&rsaquo;</a>
+                    </div>
+                </div>
+                <div class="cal-grid">
+                    {% for weekday in calendar_context.weekdays %}<span class="wd">{{ weekday }}</span>{% endfor %}
+                    {% for week in calendar_context.weeks %}
+                        {% for day in week %}
+                        <a class="d{% if not day.is_current_month %} out{% endif %}{% if day.has_items %} has{% endif %}{% if day.is_selected %} sel{% endif %}" href="{{ day.url }}" aria-current="{{ 'date' if day.is_selected else 'false' }}" aria-label="{{ day.date_value }}">{{ day.label }}</a>
+                        {% endfor %}
                     {% endfor %}
                 </div>
-                {% endfor %}
-            </div>
-            <div class="form-actions account-settings-submit">
-                <button type="submit" class="button primary">{{ t("settings.save_preferences") }}</button>
-            </div>
-        </form>
-    </article>
-
-    <article class="surface account-settings-card">
-        <p class="eyebrow">{{ t("settings.export_eyebrow") }}</p>
-        <h2>{{ t("settings.export_title") }}</h2>
-        <p class="mini-note">{{ t("settings.export_copy") }}</p>
-        <div class="account-settings-actions">
-            <a class="button secondary" href="/account/export?section=all">{{ t("settings.export_all") }}</a>
-            <a class="button secondary" href="/account/export?section=saved">{{ t("settings.export_saved") }}</a>
-            <a class="button secondary" href="/account/export?section=shared">{{ t("settings.export_shared") }}</a>
-            <a class="button secondary" href="/account/export?section=bookmarks">{{ t("settings.export_bookmarks") }}</a>
-            <a class="button secondary" href="/account/export?section=notes">{{ t("settings.export_notes") }}</a>
-            <a class="button secondary" href="/account/export?section=links">{{ t("settings.export_links") }}</a>
-        </div>
-    </article>
-
-    <article class="surface account-settings-card">
-        <p class="eyebrow">{{ t("settings.import_eyebrow") }}</p>
-        <h2>{{ t("settings.import_title") }}</h2>
-        <p class="mini-note">{{ t("settings.import_copy") }}</p>
-        {% if import_error %}<p class="message error">{{ import_error }}</p>{% endif %}
-
-        <form method="post" action="/account/import" enctype="multipart/form-data" class="auth-form account-settings-form">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <label class="auth-field">
-                <span>{{ t("settings.import_scope") }}</span>
-                <select name="section">
-                    <option value="all" {% if import_form_values.section == 'all' %}selected{% endif %}>{{ t("settings.import_scope_all") }}</option>
-                    <option value="saved" {% if import_form_values.section == 'saved' %}selected{% endif %}>{{ t("settings.import_scope_saved") }}</option>
-                    <option value="shared" {% if import_form_values.section == 'shared' %}selected{% endif %}>{{ t("settings.import_scope_shared") }}</option>
-                    <option value="bookmarks" {% if import_form_values.section == 'bookmarks' %}selected{% endif %}>{{ t("settings.import_scope_bookmarks") }}</option>
-                    <option value="notes" {% if import_form_values.section == 'notes' %}selected{% endif %}>{{ t("settings.import_scope_notes") }}</option>
-                    <option value="links" {% if import_form_values.section == 'links' %}selected{% endif %}>{{ t("settings.import_scope_links") }}</option>
-                </select>
-            </label>
-            <label class="auth-field">
-                <span>{{ t("settings.import_file") }}</span>
-                <input type="file" name="archive" accept="application/json,.json" required>
-            </label>
-            <p class="mini-note">{{ t("settings.import_hint") }}</p>
-            <div class="form-actions account-settings-submit">
-                <button type="submit" class="button primary">{{ t("settings.import_button") }}</button>
-            </div>
-        </form>
-    </article>
-</section>
-{% else %}
-<section class="account-layout" data-account-layout data-account-sidebar-collapsed="false">
-    <aside class="surface account-sidebar" data-account-sidebar>
-        <div class="account-sidebar-header">
-            <div>
-                <p class="eyebrow">{{ t("account.workspace") }}</p>
-                <strong>{{ active_section_label }}</strong>
-            </div>
-            <button class="history-close" type="button" data-account-sidebar-toggle>{{ t("account.hide") }}</button>
-        </div>
-
-        <form method="get" class="account-sidebar-search">
-            <input type="hidden" name="tab" value="{{ account_tab }}">
-            {% if active_tag %}<input type="hidden" name="tag" value="{{ active_tag }}">{% endif %}
-            {% if active_created %}<input type="hidden" name="created" value="{{ active_created }}">{% endif %}
-            {% if active_month %}<input type="hidden" name="month" value="{{ active_month }}">{% endif %}
-            <div class="account-sidebar-search-row">
-                <input type="search" name="q" value="{{ active_search }}" placeholder="{{ search_placeholder }}">
-                <button type="submit" class="nav-button">{{ t("common.search") }}</button>
-            </div>
-            {% if active_search %}
-            <a class="mini-note account-sidebar-clear" href="{{ clear_search_url }}">{{ t("common.clear") }}</a>
-            {% endif %}
-        </form>
-
-        <section class="account-sidebar-section">
-            <div class="account-sidebar-section-header">
-                <strong>{{ calendar_context.label }}</strong>
-                <div class="account-calendar-nav">
-                    <a class="nav-button account-calendar-nav-button" href="{{ calendar_context.previous_url }}" aria-label="Previous month">&lsaquo;</a>
-                    <a class="nav-button account-calendar-nav-button" href="{{ calendar_context.next_url }}" aria-label="Next month">&rsaquo;</a>
-                </div>
-            </div>
-            <div class="account-calendar-weekdays">
-                {% for weekday in calendar_context.weekdays %}
-                <span>{{ weekday }}</span>
-                {% endfor %}
-            </div>
-            <div class="account-calendar-grid">
-                {% for week in calendar_context.weeks %}
-                    {% for day in week %}
-                    <a class="account-calendar-day {% if not day.is_current_month %}is-outside{% endif %} {% if day.has_items %}has-items{% endif %} {% if day.is_selected %}is-selected{% endif %}" href="{{ day.url }}" aria-current="{% if day.is_selected %}date{% else %}false{% endif %}">
-                        <span>{{ day.label }}</span>
-                    </a>
-                    {% endfor %}
-                {% endfor %}
-            </div>
-            {% if active_created %}
-            <a class="mini-note account-sidebar-clear" href="{{ clear_date_url }}">Clear selected date</a>
-            {% endif %}
-        </section>
-
-        <section class="account-sidebar-section">
-            <div class="account-sidebar-section-header">
-                <strong>{{ t("common.tags") }}</strong>
-                {% if active_tag %}
-                <a class="mini-note account-sidebar-clear" href="{{ clear_tag_url }}">{{ t("common.clear") }}</a>
+                {% if active_created %}
+                <a class="link-btn cal-clear" href="{{ clear_date_url }}">{{ t("account.clear_date") }}</a>
                 {% endif %}
             </div>
-            <div class="account-sidebar-tags">
-                {% for item in sidebar_tag_items %}
-                <a class="account-sidebar-tag {% if item.is_active %}is-active{% endif %}" href="{{ item.url }}"><span>#{{ item.tag }}</span><span>({{ item.count }})</span></a>
-                {% else %}
-                <p class="mini-note">{{ t("account.tags_empty") }}</p>
-                {% endfor %}
-            </div>
-        </section>
 
-        {% if has_active_filters %}
-        <section class="account-sidebar-section account-sidebar-active-filters">
-            <div class="account-sidebar-section-header">
-                <strong>{{ t("account.active_filters") }}</strong>
-                <a class="mini-note account-sidebar-clear" href="{{ clear_all_filters_url }}">{{ t("common.clear_all") }}</a>
+            <div class="tags-block">
+                <div class="block-head">
+                    <span>{{ t("common.tags") }}</span>
+                    {% if active_tag %}<a class="link-btn" href="{{ clear_tag_url }}">{{ t("common.clear") }}</a>{% endif %}
+                </div>
+                <div class="tag-list account-tag-list">
+                    {% for item in sidebar_tag_items %}
+                    <a class="tag-row{% if item.is_active %} is-on{% endif %}" href="{{ item.url }}"><span>#{{ item.tag }}</span><em>{{ item.count }}</em></a>
+                    {% else %}
+                    <p class="mini-note">{{ t("account.tags_empty") }}</p>
+                    {% endfor %}
+                </div>
             </div>
-            <div class="account-filter-copy">
+
+            <div class="filters-note">
+                {% if has_active_filters %}
+                <b>{{ t("account.filter_label") }}</b>
                 <div class="account-filter-chips">
                     {% if active_search %}<span class="account-filter-chip">{{ t("account.filter_search", value=active_search) }}</span>{% endif %}
                     {% if active_tag %}<span class="account-filter-chip">#{{ active_tag }}</span>{% endif %}
                     {% if active_created %}<span class="account-filter-chip">{{ active_created }}</span>{% endif %}
                 </div>
-                <p class="mini-note">{{ t("common.matching_items", count=profile_count, section=active_section_label) }}</p>
+                <span>{{ t("account.found_count", shown=profile_count, total=tab_total) }}</span>
+                <a class="link-btn" href="{{ clear_all_filters_url }}">{{ t("common.clear_all") }}</a>
+                {% else %}
+                <span>{{ t("account.filters_none", shown=profile_count, total=tab_total) }}</span>
+                {% endif %}
             </div>
-        </section>
-        {% endif %}
-    </aside>
+        </aside>
+        <button class="filters-backdrop" type="button" data-account-sidebar-close aria-label="{{ t('site.close') }}"></button>
 
-    <button class="nav-button account-sidebar-show" type="button" data-account-sidebar-show>{{ t("site.filters") }}</button>
-
-    <div class="account-main-column">
-        {% if account_tab in ['saved', 'links', 'shared'] %}
-        <section class="account-shell" data-account-view="cards" data-account-view-default="{{ 'list' if account_tab == 'links' else 'cards' }}" data-account-view-storage-key="accountView:{{ account_tab }}">
-            {% if profile_items %}
-            {% if account_tab == 'links' %}
-            <div class="account-list account-list-compact-links">
-                {% for item in profile_items %}
-                <article class="account-card account-card-link-compact" data-preview-kind="{{ item.preview_kind }}">
-                    <div class="account-card-body">
-                        <div class="account-link-compact-main">
-                            <strong>{{ item.paste.title or item.paste.slug }}</strong>
-                            <a class="account-link-compact-target" href="{{ item.preview_text }}" target="_blank" rel="noreferrer">{{ item.preview_text }}</a>
-                            <span class="account-link-compact-slug">/{{ item.paste.slug }}</span>
-                        </div>
-                        <div class="account-actions account-actions-link-compact">
-                            <button class="button secondary" type="button" data-share-open data-share-title="{{ item.paste.title or item.paste.slug }}" data-share-slug="{{ item.paste.slug }}" data-share-public-url="{{ item.public_url }}" data-share-raw-url="{{ item.raw_url }}" data-share-edit-url="{{ item.share_edit_url }}" data-share-has-raw="false">{{ t("common.share") }}</button>
-                            {% if item.can_delete %}
-                            <form method="post" action="/account/delete/{{ item.paste.slug }}" data-delete-form data-delete-label="{{ item.paste.title or item.paste.slug }}">
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                                <input type="hidden" name="tab" value="{{ account_tab }}">
-                                <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}">
-                                <input type="hidden" name="filter_search" value="{{ active_search }}">
-                                <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
-                                <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
-                                <button class="button danger" type="submit">{{ t("common.delete") }}</button>
-                            </form>
-                            {% endif %}
-                        </div>
+        <section class="acc-main" data-account-view="cards" data-account-view-default="cards" data-account-view-storage-key="accountView:{{ account_tab }}">
+            <div class="acc-toolbar">
+                <div class="tl">
+                    <strong>{{ active_section_label }}</strong>
+                    <span class="cnt">{{ t("account.count_filtered", shown=profile_count, total=tab_total) if has_active_filters else tab_total }}</span>
+                    <button class="btn sm filters-btn" type="button" data-account-sidebar-show>{{ t("site.filters") }}</button>
+                </div>
+                <div class="tr">
+                    {% if account_tab == 'saved' %}
+                    <button class="btn sm ghost inspector-toggle" type="button" data-inspector-toggle aria-pressed="false">{{ t("account.inspector") }}</button>
+                    {% endif %}
+                    <form method="get" action="/account" class="sort-form" data-account-sort-form>
+                        <input type="hidden" name="tab" value="{{ account_tab }}">
+                        {% if active_tag %}<input type="hidden" name="tag" value="{{ active_tag }}">{% endif %}
+                        {% if active_search %}<input type="hidden" name="q" value="{{ active_search }}">{% endif %}
+                        {% if active_created %}<input type="hidden" name="created" value="{{ active_created }}">{% endif %}
+                        {% if active_month %}<input type="hidden" name="month" value="{{ active_month }}">{% endif %}
+                        <label class="sort-field">
+                            <span class="sr-only">{{ t("account.sort_label") }}</span>
+                            <select name="sort" data-account-sort aria-label="{{ t('account.sort_label') }}">
+                                {% for value, label in sort_options %}
+                                <option value="{{ value }}" {% if active_sort == value %}selected{% endif %}>{{ label }}</option>
+                                {% endfor %}
+                            </select>
+                        </label>
+                        <noscript><button type="submit" class="btn sm">{{ t("common.apply") }}</button></noscript>
+                    </form>
+                    {% if show_account_view_toggle %}
+                    <div class="seg-toggle account-view-toggle-mobile" role="group" aria-label="{{ t('account.layout') }}">
+                        <button class="is-on" type="button" data-account-view-toggle data-view="cards" aria-pressed="true">{{ t("account.cards") }}</button>
+                        <button type="button" data-account-view-toggle data-view="compact" aria-pressed="false">{{ t("account.compact") }}</button>
                     </div>
-                </article>
-                {% endfor %}
+                    {% endif %}
+                </div>
             </div>
-            {% else %}
-            <div class="account-list">
-                {% for item in profile_items %}
-                <article class="account-card" data-preview-kind="{{ item.preview_kind }}">
-                    <a class="account-preview" href="/{{ item.paste.slug }}">
-                        <div class="account-preview-topline">
-                            <span class="account-preview-pill">{{ item.preview_label }}</span>
-                            {% if item.is_shared %}<span class="account-preview-state">Shared</span>{% endif %}
-                        </div>
-                        <div class="account-preview-body account-preview-body-{{ item.preview_kind }}">
-                            {% if item.preview_kind == "link" %}
-                            <span class="account-preview-link-label">{{ t("account.shortened_link") }}</span>
-                            <strong class="account-preview-link">{{ item.preview_text }}</strong>
-                            {% elif item.preview_html %}
-                            <pre class="account-preview-code">{{ item.preview_html }}</pre>
-                            {% else %}
-                            <pre class="account-preview-code">{{ item.preview_text }}</pre>
-                            {% endif %}
-                        </div>
-                    </a>
-                    <div class="account-card-body">
-                        <div class="account-main">
-                            <strong>{{ item.paste.title or item.paste.slug }}</strong>
-                            {% if item.paste.title %}<span>{{ item.paste.slug }}</span>{% endif %}
-                        </div>
-                        <div class="account-meta">
-                            <span>{{ item.display_syntax }}</span>
-                            <span>{{ item.paste.view_mode|capitalize }}</span>
-                            {% if item.is_shared %}<span>Shared</span>{% endif %}
-                            <span>{{ item.paste.updated_at.strftime('%Y-%m-%d %H:%M') if item.paste.updated_at else t("common.just_now") }}</span>
-                        </div>
-                        {% if item.tags %}
-                        <div class="tag-list tag-list-compact">
-                            {% for tag in item.tags %}
-                            <a class="tag-pill tag-pill-link {% if active_tag == tag %}is-active{% endif %}" href="/account?tab={{ account_tab }}&tag={{ tag }}">#{{ tag }}</a>
-                            {% endfor %}
-                        </div>
+
+            {% if recent_items %}
+            <section class="account-recent" aria-label="{{ t('account.recent_title') }}">
+                <div class="account-recent-header">
+                    <span class="eyebrow">{{ t("account.recent_title") }}</span>
+                </div>
+                <ul class="account-recent-list">
+                    {% for recent in recent_items %}
+                    <li class="account-recent-item">
+                        <span class="account-recent-kind">{{ recent.kind_label }}</span>
+                        {% if recent.external %}
+                        <a href="{{ recent.url }}" target="_blank" rel="noreferrer">{{ recent.title }}</a>
+                        {% else %}
+                        <a href="{{ recent.url }}">{{ recent.title }}</a>
                         {% endif %}
-                        <div class="account-people">
-                            <span>{{ t("common.created_by", user=item.creator_label) }}</span>
-                            {% if item.last_editor_label != item.creator_label %}<span>{{ t("common.last_edited_by", user=item.last_editor_label) }}</span>{% endif %}
-                        </div>
-                        <div class="account-actions">
-                            <a class="button secondary" href="{{ item.edit_url }}">{{ t("common.edit") }}</a>
-                            <a class="button secondary" href="/raw/{{ item.paste.slug }}">{{ t("common.raw") }}</a>
-                            <button class="button secondary" type="button" data-share-open data-share-title="{{ item.paste.title or item.paste.slug }}" data-share-slug="{{ item.paste.slug }}" data-share-public-url="{{ item.public_url }}" data-share-raw-url="{{ item.raw_url }}" data-share-edit-url="{{ item.share_edit_url }}" data-share-has-raw="{{ 'true' if not item.paste.is_url else 'false' }}">{{ t("common.share") }}</button>
-                            {% if item.can_manage_tags %}
-                            <button class="button secondary" type="button" data-tags-open data-tags-action="/account/tags/{{ item.paste.slug }}" data-tags-slug="{{ item.paste.slug }}" data-tags-title="{{ item.paste.title or item.paste.slug }}" data-tags-value="{% if item.tags %}{% for tag in item.tags %}#{{ tag }} {% endfor %}{% endif %}" data-tags-tab="{{ account_tab }}" data-tags-filter="{{ active_tag or '' }}">{{ t("common.tags") }}</button>
-                            {% endif %}
-                            <a class="button secondary" href="{{ item.changes_url }}">{{ t("common.changes") }}</a>
-                            {% if item.can_delete %}
-                            <form method="post" action="/account/delete/{{ item.paste.slug }}" data-delete-form data-delete-label="{{ item.paste.title or item.paste.slug }}">
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                                <input type="hidden" name="tab" value="{{ account_tab }}">
-                                <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}">
-                                <input type="hidden" name="filter_search" value="{{ active_search }}">
-                                <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
-                                <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
-                                <button class="button danger" type="submit">{{ t("common.delete") }}</button>
-                            </form>
-                            {% endif %}
-                        </div>
-                    </div>
-                </article>
-                {% endfor %}
-            </div>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </section>
             {% endif %}
-            {% else %}
-            <p class="history-empty">{% if has_active_filters %}{{ t("account.no_matching_documents") }}{% elif account_tab == 'shared' %}{{ t("account.no_shared_documents") }}{% elif account_tab == 'links' %}{{ t("account.no_links_documents") }}{% else %}{{ t("account.no_saved_documents") }}{% endif %}</p>
-            {% endif %}
-        </section>
 
-        {% elif account_tab == 'bookmarks' %}
-        <section class="account-shell" data-account-view="cards" data-account-view-default="cards" data-account-view-storage-key="accountView:bookmarks">
-            {% if bookmark_items %}
-            <div class="account-list">
-                {% for item in bookmark_items %}
-                <article class="account-card" data-preview-kind="link">
-                    <a class="account-preview" href="{{ item.bookmark.url }}" target="_blank" rel="noreferrer">
-                        <div class="account-preview-topline">
-                            <span class="account-preview-pill">{{ t("account.bookmark") }}</span>
-                        </div>
-                        <div class="account-preview-body account-preview-body-link">
-                            <span class="account-preview-link-label">{{ item.host }}</span>
-                            <strong class="account-preview-link">{{ item.preview_text }}</strong>
-                        </div>
-                    </a>
-                    <div class="account-card-body">
-                        <div class="account-main">
-                            <strong>{{ item.display_title }}</strong>
-                            <span>{{ item.display_url }}</span>
-                        </div>
-                        <div class="account-meta">
-                            <span>{{ t("common.private") }}</span>
-                            <span>{{ item.bookmark.updated_at.strftime('%Y-%m-%d %H:%M') if item.bookmark.updated_at else t("common.just_now") }}</span>
-                        </div>
-                        {% if item.tags %}
-                        <div class="tag-list tag-list-compact">
-                            {% for tag in item.tags %}
-                            <a class="tag-pill tag-pill-link {% if active_tag == tag %}is-active{% endif %}" href="/account?tab=bookmarks&tag={{ tag }}">#{{ tag }}</a>
-                            {% endfor %}
-                        </div>
+            <div class="acc-panel" data-account-panel>
+                {% if account_tab in ['saved', 'shared'] %}
+                    {% if profile_items %}
+                    <div class="cards-grid{% if account_tab == 'shared' %} two{% endif %}">
+                        {% for item in profile_items %}{{ paste_card(item) }}{% endfor %}
+                    </div>
+                    <div class="compact-list">
+                        {% for item in profile_items %}{{ paste_row(item) }}{% endfor %}
+                    </div>
+                    {% else %}
+                    <div class="empty-state is-on">
+                        {% if has_active_filters %}
+                        <strong>{{ t("account.empty_title") }}</strong>
+                        <span>{{ t("account.no_matching_documents") }}</span>
+                        <a class="btn sm soft" href="{{ clear_all_filters_url }}">{{ t("account.clear_filters") }}</a>
+                        {% else %}
+                        <strong>{{ t("account.no_shared_documents") if account_tab == 'shared' else t("account.no_saved_documents") }}</strong>
+                        <a class="btn sm soft" href="{{ create_item_url }}">{{ create_item_label }}</a>
                         {% endif %}
-                        <div class="account-actions">
-                            <button class="button secondary" type="button" data-bookmark-open data-bookmark-mode="edit" data-bookmark-action="/account/bookmarks/{{ item.bookmark.id }}" data-bookmark-heading="{{ t('common.edit') }}" data-bookmark-caption="{{ item.display_url }}" data-bookmark-value-title="{{ item.bookmark.title or '' }}" data-bookmark-value-url="{{ item.bookmark.url }}" data-bookmark-value-description="{{ item.bookmark.description or '' }}" data-bookmark-value-tags="{% if item.tags %}{% for tag in item.tags %}#{{ tag }} {% endfor %}{% endif %}">{{ t("common.edit") }}</button>
-                            <button class="button secondary" type="button" data-tags-open data-tags-action="/account/bookmarks/{{ item.bookmark.id }}/tags" data-tags-slug="bookmark-{{ item.bookmark.id }}" data-tags-title="{{ item.display_title }}" data-tags-value="{% if item.tags %}{% for tag in item.tags %}#{{ tag }} {% endfor %}{% endif %}" data-tags-tab="bookmarks" data-tags-filter="{{ active_tag or '' }}">{{ t("common.tags") }}</button>
-                            <form method="post" action="/account/bookmarks/{{ item.bookmark.id }}/delete" data-delete-form data-delete-label="{{ item.display_title }}">
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                                <input type="hidden" name="tab" value="bookmarks">
-                                <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}">
-                                <input type="hidden" name="filter_search" value="{{ active_search }}">
-                                <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
-                                <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
-                                <button class="button danger" type="submit">{{ t("common.delete") }}</button>
-                            </form>
-                        </div>
                     </div>
-                </article>
-                {% endfor %}
-            </div>
-            {% else %}
-            <p class="history-empty">{% if has_active_filters %}{{ t("account.no_matching_documents") }}{% else %}{{ t("account.no_bookmarks") }}{% endif %}</p>
-            {% endif %}
-        </section>
-
-        {% else %}
-        <section class="account-shell" data-account-view="cards" data-account-view-default="cards" data-account-view-storage-key="accountView:notes">
-            <div class="account-list">
-                {% for item in note_items %}
-                <article class="account-card" data-preview-kind="text">
-                    <div class="account-preview account-preview-static">
-                        <div class="account-preview-topline">
-                            <span class="account-preview-pill">{{ t("account.note") }}</span>
-                        </div>
-                        <div class="account-preview-body account-preview-body-text">
-                            <div class="account-note-rich" data-note-id="{{ item.note.id }}" data-csrf-token="{{ csrf_token }}">{{ item.preview_html }}</div>
-                        </div>
+                    {% endif %}
+                {% elif account_tab == 'bookmarks' %}
+                    {% if bookmark_items %}
+                    <div class="cards-grid two">
+                        {% for item in bookmark_items %}{{ bookmark_card(item) }}{% endfor %}
                     </div>
-                    <div class="account-card-body">
-                        <div class="account-note-card-header">
-                            <div class="account-main">
-                                <strong>{{ item.display_title }}</strong>
-                                <span>{{ item.line_count }} lines, {{ item.char_count }} chars</span>
+                    <div class="compact-list">
+                        {% for item in bookmark_items %}{{ bookmark_row(item) }}{% endfor %}
+                    </div>
+                    {% else %}
+                    <div class="empty-state is-on">
+                        {% if has_active_filters %}
+                        <strong>{{ t("account.empty_title") }}</strong>
+                        <span>{{ t("account.no_matching_documents") }}</span>
+                        <a class="btn sm soft" href="{{ clear_all_filters_url }}">{{ t("account.clear_filters") }}</a>
+                        {% else %}
+                        <strong>{{ t("account.no_bookmarks") }}</strong>
+                        <button class="btn sm soft" type="button" data-bookmark-open-new data-bookmark-heading="{{ t('account.new_bookmark') }}" data-bookmark-filter="{{ active_tag or '' }}">{{ t("account.new_bookmark") }}</button>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                {% elif account_tab == 'notes' %}
+                    {% if note_items %}
+                    <div class="cards-grid two">
+                        {% for item in note_items %}{{ note_card(item) }}{% endfor %}
+                    </div>
+                    <div class="compact-list">
+                        {% for item in note_items %}{{ note_row(item) }}{% endfor %}
+                    </div>
+                    {% elif not note_error and note_form_mode != 'edit' %}
+                    <div class="empty-state is-on">
+                        {% if has_active_filters %}
+                        <strong>{{ t("account.empty_title") }}</strong>
+                        <span>{{ t("account.no_matching_documents") }}</span>
+                        <a class="btn sm soft" href="{{ clear_all_filters_url }}">{{ t("account.clear_filters") }}</a>
+                        {% else %}
+                        <strong>{{ t("account.no_notes") }}</strong>
+                        <button class="btn sm soft" type="button" data-note-open-new data-note-heading="{{ t('account.new_note') }}" data-note-filter="{{ active_tag or '' }}">{{ t("account.new_note") }}</button>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                {% elif account_tab == 'links' %}
+                    {% if profile_items %}
+                    <div class="links-list">
+                        {% for item in profile_items %}
+                        <div class="linkrow" data-slug="{{ item.paste.slug }}" data-date="{{ item.date_value }}" data-tags="{{ item.tags|join(' ') }}" data-search="{{ item.search_text }}">
+                            <span class="lico">↗</span>
+                            <div class="lmain">
+                                <strong>{{ item.paste.title or item.paste.slug }}</strong>
+                                <div class="lsub">/{{ item.paste.slug }} → {% if item.preview_url %}<a href="{{ item.preview_url }}" target="_blank" rel="noreferrer"><b>{{ item.preview_text }}</b></a>{% else %}<b>{{ item.preview_text }}</b> <span class="mini-note">{{ t("error.unsafe_link_short") }}</span>{% endif %}{% if item.tags %} · {% for tag in item.tags %}<span class="tag">#{{ tag }}</span>{% endfor %}{% endif %}</div>
+                                {% if item.slug_conflict %}
+                                <p class="message error account-slug-warning">{{ t("account.reserved_slug_warning", slug=item.paste.slug) }} <a href="{{ item.raw_url }}">{{ t("common.raw") }}</a> · <a href="{{ item.edit_url }}">{{ t("common.rename") }}</a></p>
+                                {% endif %}
                             </div>
-                            <button class="nav-button account-note-preview-trigger" type="button" data-note-preview-open data-note-id="{{ item.note.id }}" data-note-preview-title="{{ item.display_title }}" data-note-preview-meta="{{ item.line_count }} lines, {{ item.char_count }} chars" data-note-preview-updated="{{ item.note.updated_at.strftime('%Y-%m-%d %H:%M') if item.note.updated_at else t('common.just_now') }}">{{ t("common.preview") }}</button>
+                            <span class="ldate">{{ item.updated_at.strftime('%d.%m.%Y') if item.updated_at else t('common.just_now') }}</span>
+                            <div class="lact">
+                                <button class="btn sm soft" type="button" data-share-open data-share-title="{{ item.paste.title or item.paste.slug }}" data-share-slug="{{ item.paste.slug }}" data-share-public-url="{{ item.public_url }}" data-share-raw-url="{{ item.raw_url }}" data-share-edit-url="{{ item.share_edit_url }}" data-share-has-raw="{{ 'true' if not item.paste.is_url else 'false' }}">{{ t("common.share") }}</button>
+                                <a class="btn sm ghost" href="{{ item.edit_url }}">{{ t("common.edit") }}</a>
+                                {% if item.can_delete %}
+                                <form method="post" action="/account/delete/{{ item.paste.slug }}" data-delete-form data-delete-label="{{ item.paste.title or item.paste.slug }}">
+                                    {{ post_hidden_inputs() }}
+                                    <button class="btn sm danger" type="submit">{{ t("common.delete") }}</button>
+                                </form>
+                                {% endif %}
+                            </div>
                         </div>
-                        <div class="account-meta">
-                            <span>{{ t("common.private") }}</span>
-                            <span>{{ item.note.updated_at.strftime('%Y-%m-%d %H:%M') if item.note.updated_at else t("common.just_now") }}</span>
-                        </div>
-                        {% if item.tags %}
-                        <div class="tag-list tag-list-compact">
-                            {% for tag in item.tags %}
-                            <a class="tag-pill tag-pill-link {% if active_tag == tag %}is-active{% endif %}" href="/account?tab=notes&tag={{ tag }}">#{{ tag }}</a>
-                            {% endfor %}
-                        </div>
-                        {% endif %}
-                        <div class="account-actions">
-                            <button class="button secondary" type="button" data-note-open data-note-action="/account/notes/{{ item.note.id }}" data-note-heading="{{ t('account.edit_note') }}" data-note-value-content="{{ item.note.content }}" data-note-value-tags="{% if item.tags %}{% for tag in item.tags %}#{{ tag }} {% endfor %}{% endif %}">{{ t("common.open") }}</button>
-                            <button class="button secondary" type="button" data-tags-open data-tags-action="/account/notes/{{ item.note.id }}/tags" data-tags-slug="note-{{ item.note.id }}" data-tags-title="{{ item.display_title }}" data-tags-value="{% if item.tags %}{% for tag in item.tags %}#{{ tag }} {% endfor %}{% endif %}" data-tags-tab="notes" data-tags-filter="{{ active_tag or '' }}">{{ t("common.tags") }}</button>
-                            <form method="post" action="/account/notes/{{ item.note.id }}/delete" data-delete-form data-delete-label="{{ item.display_title }}">
-                                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                                <input type="hidden" name="tab" value="notes">
-                                <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}">
-                                <input type="hidden" name="filter_search" value="{{ active_search }}">
-                                <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
-                                <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
-                                <button class="button danger" type="submit">{{ t("common.delete") }}</button>
-                            </form>
-                        </div>
-                        <div class="account-note-preview-payload" hidden data-note-preview-payload>{{ item.content_html }}</div>
+                        {% endfor %}
                     </div>
-                </article>
-                {% endfor %}
-            </div>
+                    {% else %}
+                    <div class="empty-state is-on">
+                        {% if has_active_filters %}
+                        <strong>{{ t("account.empty_title") }}</strong>
+                        <span>{{ t("account.no_matching_documents") }}</span>
+                        <a class="btn sm soft" href="{{ clear_all_filters_url }}">{{ t("account.clear_filters") }}</a>
+                        {% else %}
+                        <strong>{{ t("account.no_links_documents") }}</strong>
+                        <a class="btn sm soft" href="{{ create_item_url }}">{{ create_item_label }}</a>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                {% endif %}
 
-            {% if not note_items and not note_error and note_form_mode != 'edit' %}
-            <p class="history-empty">{% if has_active_filters %}{{ t("account.no_matching_documents") }}{% else %}{{ t("account.no_notes") }}{% endif %}</p>
-            {% endif %}
+                {% if account_tab != 'settings' and pagination.total_pages > 1 %}
+                <nav class="account-pagination" aria-label="{{ t('common.pagination') }}">
+                    {% if pagination.previous_url %}
+                    <a class="nav-button" href="{{ pagination.previous_url }}">{{ t("common.previous_page") }}</a>
+                    {% endif %}
+                    <span class="mini-note account-pagination-summary">{{ t("common.page_of", page=pagination.page, total=pagination.total_pages) }}</span>
+                    <div class="account-pagination-pages">
+                        {% for page_entry in pagination.pages %}
+                        {% if page_entry.ellipsis %}
+                        <span class="account-pagination-ellipsis" aria-hidden="true">…</span>
+                        {% elif page_entry.is_current %}
+                        <span class="nav-button is-active" aria-current="page">{{ page_entry.number }}</span>
+                        {% else %}
+                        <a class="nav-button" href="{{ page_entry.url }}" aria-label="{{ t('common.page_of', page=page_entry.number, total=pagination.total_pages) }}">{{ page_entry.number }}</a>
+                        {% endif %}
+                        {% endfor %}
+                    </div>
+                    {% if pagination.next_url %}
+                    <a class="nav-button" href="{{ pagination.next_url }}">{{ t("common.next_page") }}</a>
+                    {% endif %}
+                </nav>
+                {% endif %}
+            </div>
         </section>
+
+        {% if account_tab == 'saved' %}
+        <aside class="inspector" data-inspector aria-label="{{ t('account.inspector_title') }}"
+            data-label-type="{{ t('account.inspector_type') }}"
+            data-label-edits="{{ t('account.inspector_edits') }}"
+            data-label-views="{{ t('account.inspector_views') }}"
+            data-label-access="{{ t('account.inspector_access') }}"
+            data-label-updated="{{ t('account.inspector_updated') }}"
+            data-label-created="{{ t('account.inspector_created') }}"
+            data-label-stickers="{{ t('account.inspector_stickers') }}"
+            data-label-empty="{{ t('account.inspector_empty') }}"
+            data-label-open="{{ t('common.open') }}"
+            data-label-edit="{{ t('common.edit') }}"
+            data-label-share="{{ t('common.share') }}"
+            data-label-raw="{{ t('common.raw') }}"
+            data-label-pdf="{{ t('common.pdf') }}"
+            data-label-history="{{ t('account.menu_history') }}"
+            data-label-delete="{{ t('common.delete') }}">
+            <div class="inspector-head">
+                <div class="t">
+                    <strong data-inspector-title>{{ t("account.inspector_title") }}</strong>
+                    <span class="slug" data-inspector-slug></span>
+                </div>
+                <div class="inspector-actions">
+                    <a class="btn sm soft" data-inspector-open href="#">{{ t("common.open") }}</a>
+                    <a class="btn sm ghost" data-inspector-edit href="#">{{ t("common.edit") }}</a>
+                    <button class="btn sm ghost" type="button" data-inspector-share>{{ t("common.share") }}</button>
+                    <span class="spacer"></span>
+                    <button class="icon-btn bordered" type="button" data-menu-toggle aria-label="{{ t('account.actions') }}" aria-expanded="false">···</button>
+                    <div class="menu" data-menu role="menu">
+                        <a class="menu-item" role="menuitem" data-inspector-raw href="#">{{ t("common.raw") }}</a>
+                        <a class="menu-item" role="menuitem" data-inspector-pdf href="#" target="_blank" rel="noreferrer">{{ t("common.pdf") }}</a>
+                        <a class="menu-item" role="menuitem" data-inspector-history href="#">{{ t("account.menu_history") }}</a>
+                        <div class="msep" role="separator"></div>
+                        <form method="post" action="" data-inspector-delete-form data-delete-form>
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <input type="hidden" name="tab" value="saved">
+                            <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}">
+                            <input type="hidden" name="filter_search" value="{{ active_search }}">
+                            <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
+                            <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
+                            <input type="hidden" name="filter_page" value="{{ pagination.page if pagination.page > 1 else '' }}">
+                            <input type="hidden" name="filter_sort" value="{{ active_sort }}">
+                            <button class="danger" type="submit" role="menuitem">{{ t("common.delete") }}</button>
+                        </form>
+                    </div>
+                </div>
+            </div>
+            <div class="inspector-body">
+                <div class="inspector-preview" data-inspector-preview><p class="mini-note">{{ t("account.inspector_empty") }}</p></div>
+                <div class="inspector-meta" data-inspector-meta hidden></div>
+                <div class="inspector-stickers" data-inspector-stickers hidden></div>
+            </div>
+            <div class="inspector-foot"><span>{{ t("account.inspector_hint") }}</span><span>{{ t("account.inspector_label") }}</span></div>
+        </aside>
         {% endif %}
     </div>
+    {% endif %}
 </section>
-{% endif %}
 
 <div class="share-dialog" data-bookmark-dialog data-open="{{ 'true' if bookmark_dialog_open else 'false' }}" aria-hidden="{{ 'false' if bookmark_dialog_open else 'true' }}">
-    <button class="share-backdrop" type="button" data-bookmark-close aria-label="Close bookmark dialog"></button>
+    <button class="share-backdrop" type="button" data-bookmark-close aria-label="{{ t('account.close_bookmark_dialog') }}"></button>
     <section class="share-panel surface surface-narrow" role="dialog" aria-modal="true" aria-labelledby="bookmark-dialog-title">
         <div class="share-panel-header">
             <div>
                 <p class="eyebrow">{{ t("account.section_bookmarks") }}</p>
                 <h2 id="bookmark-dialog-title" data-bookmark-dialog-title>{{ t("common.edit") if bookmark_form_mode == 'edit' else t("account.new_bookmark") }}</h2>
-                <p class="mini-note" data-bookmark-dialog-caption>{{ bookmark_form_values.url or 'Save a private link for quick access.' }}</p>
+                <p class="mini-note" data-bookmark-dialog-caption>{{ bookmark_form_values.url or t("account.bookmark_caption") }}</p>
             </div>
-            <button class="history-close" type="button" data-bookmark-close>{{ t("site.close") }}</button>
+            <button class="icon-btn" type="button" data-bookmark-close aria-label="{{ t('site.close') }}">{{ icon_close() }}</button>
         </div>
 
-        {% if bookmark_error %}<p class="message error">{{ bookmark_error }}</p>{% endif %}
+        <div class="dialog-body">
+            {% if bookmark_error %}<p class="message error">{{ bookmark_error }}</p>{% endif %}
 
-        <form method="post" action="{{ bookmark_form_action }}" class="auth-form" data-bookmark-form>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}" data-bookmark-form-filter>
-            <input type="hidden" name="filter_search" value="{{ active_search }}">
-            <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
-            <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
-            <label class="auth-field">
-                <span>{{ t("home.field_title") }}</span>
-                <input type="text" name="title" maxlength="120" placeholder="Infrastructure docs" value="{{ bookmark_form_values.title }}" data-bookmark-input="title">
-            </label>
-            <label class="auth-field">
-                <span>URL</span>
-                <input type="url" name="url" maxlength="2048" placeholder="https://example.com" value="{{ bookmark_form_values.url }}" required data-bookmark-input="url">
-            </label>
-            <label class="auth-field">
-                <span>Description</span>
-                <textarea class="account-entry-textarea" name="description" rows="4" maxlength="4000" placeholder="Optional note about this link, project context, credentials location, and so on." data-bookmark-input="description">{{ bookmark_form_values.description }}</textarea>
-            </label>
-            <label class="auth-field">
-                <span>{{ t("common.tags") }}</span>
-                <input type="text" name="tags" maxlength="240" placeholder="#infra #docs #team" value="{{ bookmark_form_values.tags }}" data-bookmark-input="tags">
-            </label>
-            <div class="form-actions">
-                <button type="submit" class="button primary" data-bookmark-submit>{{ t("common.save") }}</button>
-                <button type="button" class="button secondary" data-bookmark-close>{{ t("common.cancel") }}</button>
-            </div>
-        </form>
+            <form method="post" action="{{ bookmark_form_action }}" class="auth-form" data-bookmark-form>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}" data-bookmark-form-filter>
+                <input type="hidden" name="filter_search" value="{{ active_search }}">
+                <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
+                <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
+                <input type="hidden" name="filter_page" value="{{ pagination.page if pagination.page > 1 else '' }}">
+                <input type="hidden" name="filter_sort" value="{{ active_sort }}">
+                <label class="auth-field">
+                    <span>{{ t("home.field_title") }}</span>
+                    <input type="text" name="title" maxlength="120" placeholder="{{ t('account.bookmark_title_placeholder') }}" value="{{ bookmark_form_values.title }}" data-bookmark-input="title">
+                </label>
+                <label class="auth-field">
+                    <span>{{ t("account.bookmark_url") }}</span>
+                    <input type="text" inputmode="url" name="url" maxlength="2048" placeholder="{{ t('account.bookmark_url_placeholder') }}" value="{{ bookmark_form_values.url }}" required data-bookmark-input="url">
+                    <span class="mini-note">{{ t("account.bookmark_url_hint") }}</span>
+                </label>
+                <label class="auth-field">
+                    <span>{{ t("account.bookmark_description") }}</span>
+                    <textarea class="account-entry-textarea" name="description" rows="4" maxlength="4000" placeholder="{{ t('account.bookmark_description_placeholder') }}" data-bookmark-input="description">{{ bookmark_form_values.description }}</textarea>
+                </label>
+                <label class="auth-field">
+                    <span>{{ t("common.tags") }}</span>
+                    <input type="text" name="tags" maxlength="240" placeholder="{{ t('account.bookmark_tags_placeholder') }}" value="{{ bookmark_form_values.tags }}" data-bookmark-input="tags">
+                </label>
+                <div class="form-actions">
+                    <button type="submit" class="btn primary" data-bookmark-submit>{{ t("common.save") }}</button>
+                    <button type="button" class="btn ghost" data-bookmark-close>{{ t("common.cancel") }}</button>
+                </div>
+            </form>
+        </div>
     </section>
 </div>
 
 <div class="share-dialog" data-note-dialog data-open="{{ 'true' if note_dialog_open else 'false' }}" aria-hidden="{{ 'false' if note_dialog_open else 'true' }}">
-    <button class="share-backdrop" type="button" data-note-close aria-label="Close note dialog"></button>
+    <button class="share-backdrop" type="button" data-note-close aria-label="{{ t('account.close_note_dialog') }}"></button>
     <section class="share-panel surface surface-narrow" role="dialog" aria-modal="true" aria-labelledby="note-dialog-title">
         <div class="share-panel-header">
             <div>
                 <p class="eyebrow">{{ t("account.section_notes") }}</p>
                 <h2 id="note-dialog-title" data-note-dialog-title>{{ t("account.edit_note") if note_form_mode == 'edit' else t("account.new_note") }}</h2>
             </div>
-            <button class="history-close" type="button" data-note-close>{{ t("site.close") }}</button>
+            <button class="icon-btn" type="button" data-note-close aria-label="{{ t('site.close') }}">{{ icon_close() }}</button>
         </div>
 
-        {% if note_error %}<p class="message error">{{ note_error }}</p>{% endif %}
+        <div class="dialog-body">
+            {% if note_error %}<p class="message error">{{ note_error }}</p>{% endif %}
 
-        <form method="post" action="{{ note_form_action }}" class="auth-form" data-note-form>
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="title" value="{{ note_form_values.title }}">
-            <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}" data-note-form-filter>
-            <input type="hidden" name="filter_search" value="{{ active_search }}">
-            <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
-            <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
-            <div class="note-toolbar">
-                <button type="button" class="button secondary" data-note-insert="checklist">{{ t("account.note_toolbar_checklist") }}</button>
-                <button type="button" class="button secondary" data-note-insert="list">{{ t("account.note_toolbar_list") }}</button>
-            </div>
-            <label class="auth-field">
-                <textarea class="account-entry-textarea" name="content" rows="10" placeholder="{{ t('account.note_placeholder') }}" required data-note-input="content">{{ note_form_values.content }}</textarea>
-            </label>
-            <label class="auth-field">
-                <span>{{ t("common.tags") }}</span>
-                <input type="text" name="tags" maxlength="240" placeholder="#ideas #todo #draft" value="{{ note_form_values.tags }}" data-note-input="tags">
-            </label>
-            <div class="form-actions">
-                <button type="submit" class="button primary" data-note-submit>{{ t("common.save") }}</button>
-                <button type="button" class="button secondary" data-note-close>{{ t("common.cancel") }}</button>
-            </div>
-        </form>
+            <form method="post" action="{{ note_form_action }}" class="auth-form" data-note-form>
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="title" value="{{ note_form_values.title }}">
+                <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}" data-note-form-filter>
+                <input type="hidden" name="filter_search" value="{{ active_search }}">
+                <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
+                <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
+                <input type="hidden" name="filter_page" value="{{ pagination.page if pagination.page > 1 else '' }}">
+                <input type="hidden" name="filter_sort" value="{{ active_sort }}">
+                <div class="note-toolbar">
+                    <button type="button" class="btn sm ghost" data-note-insert="checklist">{{ t("account.note_toolbar_checklist") }}</button>
+                    <button type="button" class="btn sm ghost" data-note-insert="list">{{ t("account.note_toolbar_list") }}</button>
+                </div>
+                <label class="auth-field">
+                    <textarea class="account-entry-textarea" name="content" rows="10" placeholder="{{ t('account.note_placeholder') }}" required data-note-input="content">{{ note_form_values.content }}</textarea>
+                </label>
+                <label class="auth-field">
+                    <span>{{ t("common.tags") }}</span>
+                    <input type="text" name="tags" maxlength="240" placeholder="{{ t('account.note_tags_placeholder') }}" value="{{ note_form_values.tags }}" data-note-input="tags">
+                </label>
+                <div class="form-actions">
+                    <button type="submit" class="btn primary" data-note-submit>{{ t("common.save") }}</button>
+                    <button type="button" class="btn ghost" data-note-close>{{ t("common.cancel") }}</button>
+                </div>
+            </form>
+        </div>
     </section>
 </div>
 
 <div class="share-dialog" data-tags-dialog data-open="false" aria-hidden="true">
-    <button class="share-backdrop" type="button" data-tags-close aria-label="Close tags dialog"></button>
+    <button class="share-backdrop" type="button" data-tags-close aria-label="{{ t('account.close_tags_dialog') }}"></button>
     <section class="share-panel surface surface-narrow" role="dialog" aria-modal="true" aria-labelledby="tags-dialog-title">
         <div class="share-panel-header">
             <div>
@@ -537,31 +850,35 @@
                 <h2 id="tags-dialog-title" data-tags-dialog-title>{{ t("common.tags") }}</h2>
                 <p class="mini-note" data-tags-dialog-slug></p>
             </div>
-            <button class="history-close" type="button" data-tags-close>{{ t("site.close") }}</button>
+            <button class="icon-btn" type="button" data-tags-close aria-label="{{ t('site.close') }}">{{ icon_close() }}</button>
         </div>
 
-        <form method="post" data-tags-form class="auth-form">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <input type="hidden" name="tab" value="{{ account_tab }}" data-tags-form-tab>
-            <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}" data-tags-form-filter>
-            <input type="hidden" name="filter_search" value="{{ active_search }}">
-            <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
-            <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
-            <label class="auth-field">
-                <span>{{ t("common.tags") }}</span>
-                <input type="text" name="tags" maxlength="240" placeholder="#json #config" data-tags-input>
-            </label>
-            <p class="mini-note">Use spaces or commas. Example: `#json #xray #notes`</p>
-            <div class="form-actions">
-                <button type="submit" class="button primary">{{ t("common.save") }}</button>
-                <button type="button" class="button secondary" data-tags-close>{{ t("common.cancel") }}</button>
-            </div>
-        </form>
+        <div class="dialog-body">
+            <form method="post" data-tags-form class="auth-form">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <input type="hidden" name="tab" value="{{ account_tab }}" data-tags-form-tab>
+                <input type="hidden" name="filter_tag" value="{{ active_tag or '' }}" data-tags-form-filter>
+                <input type="hidden" name="filter_search" value="{{ active_search }}">
+                <input type="hidden" name="filter_created" value="{{ active_created or '' }}">
+                <input type="hidden" name="filter_month" value="{{ active_month or '' }}">
+                <input type="hidden" name="filter_page" value="{{ pagination.page if pagination.page > 1 else '' }}">
+                <input type="hidden" name="filter_sort" value="{{ active_sort }}">
+                <label class="auth-field">
+                    <span>{{ t("common.tags") }}</span>
+                    <input type="text" name="tags" maxlength="240" placeholder="{{ t('account.tags_placeholder') }}" data-tags-input>
+                </label>
+                <p class="mini-note">{{ t("account.tags_hint") }}</p>
+                <div class="form-actions">
+                    <button type="submit" class="btn primary">{{ t("common.save") }}</button>
+                    <button type="button" class="btn ghost" data-tags-close>{{ t("common.cancel") }}</button>
+                </div>
+            </form>
+        </div>
     </section>
 </div>
 
 <div class="share-dialog" data-share-dialog data-open="false" aria-hidden="true">
-    <button class="share-backdrop" type="button" data-share-close aria-label="Close share dialog"></button>
+    <button class="share-backdrop" type="button" data-share-close aria-label="{{ t('account.close_share_dialog') }}"></button>
     <section class="share-panel surface surface-narrow" role="dialog" aria-modal="true" aria-labelledby="share-dialog-title">
         <div class="share-panel-header">
             <div>
@@ -569,37 +886,47 @@
                 <h2 id="share-dialog-title" data-share-dialog-title>{{ t("common.share") }}</h2>
                 <p class="mini-note" data-share-dialog-slug></p>
             </div>
-            <button class="history-close" type="button" data-share-close>{{ t("site.close") }}</button>
+            <button class="icon-btn" type="button" data-share-close aria-label="{{ t('site.close') }}">{{ icon_close() }}</button>
         </div>
 
-        <div class="link-stack">
-            <label>
-                <span>{{ t("success.public_url") }}</span>
-                <div class="inline-copy">
-                    <input type="text" readonly data-share-input="public">
-                    <button type="button" class="button secondary" data-copy data-share-copy="public">{{ t("common.copy") }}</button>
+        <div class="dialog-body">
+            <div>
+                <div class="share-main">
+                    <input type="text" readonly class="share-main-input" data-share-input="public" aria-label="{{ t('share.main_link') }}">
+                    <button type="button" class="btn primary" data-copy data-share-copy="public" data-share-main-copy><span data-btn-label>{{ t("share.copy_main") }}</span></button>
                 </div>
-            </label>
-            <label data-share-row="raw">
-                <span>{{ t("success.raw_url") }}</span>
-                <div class="inline-copy">
-                    <input type="text" readonly data-share-input="raw">
-                    <button type="button" class="button secondary" data-copy data-share-copy="raw">{{ t("common.copy") }}</button>
+                <div class="share-copied" data-share-copied aria-live="polite">{{ t("share.copied") }}</div>
+            </div>
+            <div class="share-rows">
+                <div class="share-row" data-share-row="raw">
+                    <div class="lab">
+                        <strong>{{ t("share.raw_title") }}</strong>
+                        <span>{{ t("share.raw_copy") }}</span>
+                    </div>
+                    <span class="val" data-share-display="raw"></span>
+                    <input type="hidden" data-share-input="raw">
+                    <button type="button" class="btn sm" data-copy data-share-copy="raw"><span data-btn-label>{{ t("common.copy") }}</span></button>
                 </div>
-            </label>
-            <label data-share-row="edit">
-                <span>{{ t("success.edit_url") }}</span>
-                <div class="inline-copy">
-                    <input type="text" readonly data-share-input="edit">
-                    <button type="button" class="button secondary" data-copy data-share-copy="edit">{{ t("common.copy") }}</button>
+                <div class="share-row" data-share-row="edit">
+                    <div class="lab">
+                        <strong>{{ t("share.edit_title") }}</strong>
+                        <span>{{ t("share.edit_copy") }}</span>
+                    </div>
+                    <span class="val" data-share-display="edit"></span>
+                    <input type="hidden" data-share-input="edit">
+                    <button type="button" class="btn sm" data-copy data-share-copy="edit"><span data-btn-label>{{ t("common.copy") }}</span></button>
                 </div>
-            </label>
+            </div>
+            <div class="share-warn" data-share-warn>
+                {{ icon_warning() }}
+                <span>{{ t("share.edit_warning") }}</span>
+            </div>
         </div>
     </section>
 </div>
 
 <div class="share-dialog" data-note-preview-dialog data-open="false" aria-hidden="true">
-    <button class="share-backdrop" type="button" data-note-preview-close aria-label="Close note preview"></button>
+    <button class="share-backdrop" type="button" data-note-preview-close aria-label="{{ t('account.close_note_preview') }}"></button>
     <section class="share-panel surface note-preview-panel" role="dialog" aria-modal="true" aria-labelledby="note-preview-title">
         <div class="share-panel-header">
             <div>
@@ -608,7 +935,7 @@
                 <p class="mini-note note-preview-meta" data-note-preview-meta></p>
                 <p class="mini-note note-preview-meta" data-note-preview-updated></p>
             </div>
-            <button class="history-close" type="button" data-note-preview-close>{{ t("site.close") }}</button>
+            <button class="icon-btn" type="button" data-note-preview-close aria-label="{{ t('site.close') }}">{{ icon_close() }}</button>
         </div>
 
         <div class="note-preview-panel-body">
@@ -616,4 +943,25 @@
         </div>
     </section>
 </div>
+{% endblock %}
+
+{% block statusbar_left %}
+<b>{{ t("account.catalog_title", username=current_user.username) }}</b>
+<span>{{ owned_count }} {{ t("account.meta_saved") }}</span>
+<span>{{ short_link_count }} {{ t("account.meta_short_links") }}</span>
+{% endblock %}
+
+{% block statusbar_center %}
+{% if account_tab == 'settings' %}
+<span>{{ t("account.settings_status") }}</span>
+{% else %}
+<span>{{ t("account.status_filter") if has_active_filters else t("account.status_no_filters") }}</span>
+<span>{{ t("account.found_count", shown=profile_count, total=tab_total) }}</span>
+{% endif %}
+{% endblock %}
+
+{% block statusbar_right %}
+<span class="sans">/ — {{ t("common.search") }}</span>
+<span>{{ t("status.utf8") }}</span>
+<span>{{ t("status.lf") }}</span>
 {% endblock %}

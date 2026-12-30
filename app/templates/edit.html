@@ -1,91 +1,179 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_external, icon_history, icon_share, icon_fullscreen, icon_delete %}
 
-{% block body_class %}editor-page{% endblock %}
-{% block page_shell_class %}page-shell-editor{% endblock %}
+{% block body_class %}screen-workbench screen-edit{% endblock %}
+{% block app_class %}is-fixed{% endblock %}
+{% block main_class %}{% endblock %}
 
-{% block topbar_editor %}
-<div class="topbar-editor">
-    <label class="topbar-field topbar-field-title">
+{% set current_mode = form_values.mode or 'auto' %}
+{% set current_visibility = form_values.visibility or 'unlisted' %}
+{% set current_syntax = form_values.syntax or 'auto' %}
+{% set content_lines = (form_values.content.count('\n') + 1) if form_values.content else 0 %}
+{% set content_chars = form_values.content | length %}
+{% set mode_chip = t('mode.code_short') if current_mode == 'code' else (t('mode.link_short') if current_mode == 'link' else (t('mode.markdown') if current_mode == 'markdown' else t('mode.auto'))) %}
+{% set visibility_chip = t('visibility.' ~ current_visibility ~ '_short') %}
+{% set share_title = paste.title or paste.slug %}
+{% set share_sub = paste.slug ~ ' · ' ~ visibility_chip %}
+{% set share_public_url = public_url | default('/' ~ paste.slug) %}
+{% set share_raw_url = raw_url | default('/raw/' ~ paste.slug) %}
+{% set share_pdf_url = pdf_url | default('/raw/' ~ paste.slug ~ '/pdf') %}
+{% set share_edit_url = share_edit_url | default('/edit/' ~ paste.slug) %}
+{% set share_has_raw = not paste.is_url %}
+{% set share_has_pdf = true %}
+{% set share_has_edit = true %}
+{% set share_encrypted = paste.is_encrypted %}
+
+{% block topbar_crumb %}{{ paste.title or paste.slug }} <span class="crumb-sep">/</span> <b>{{ t("common.edit") }}</b>{% endblock %}
+
+{% block topbar_actions %}
+<a href="{{ view_url }}" class="btn sm ghost desk" data-editor-link="open" data-editor-form="edit-form" title="{{ t('common.open') }} (Ctrl+Shift+O)">{{ icon_external() }}<span class="btn-label">{{ t("common.open") }}</span></a>
+<a href="{{ changes_url }}" class="btn sm ghost desk" data-editor-link="changes" data-editor-form="edit-form" title="{{ t('common.changes') }} (Ctrl+Shift+L)">{{ icon_history() }}<span class="btn-label">{{ t("site.history") }}</span>{% if revision_count %}<span class="btn-count">{{ revision_count }}</span>{% endif %}</a>
+<button type="button" class="btn sm ghost keep" data-share-open data-share-title="{{ share_title }}" data-share-slug="{{ paste.slug }}" data-share-public-url="{{ share_public_url }}" data-share-raw-url="{{ share_raw_url }}" data-share-pdf-url="{{ share_pdf_url }}" data-share-edit-url="{{ share_edit_url }}" data-share-has-raw="{{ 'true' if share_has_raw else 'false' }}" data-share-has-pdf="true" data-share-has-edit="true" data-share-encrypted="{{ 'true' if paste.is_encrypted else 'false' }}" data-share-sub="{{ share_sub }}">{{ icon_share() }}<span class="btn-label">{{ t("common.share") }}</span></button>
+{% if not paste.is_encrypted %}
+<button type="button" class="btn sm ghost desk" data-preview-toggle title="{{ t('home.preview_toggle_title') }}" aria-pressed="true" hidden>{{ t("common.preview") }}</button>
+<button type="submit" form="edit-form" class="btn sm primary keep" title="{{ t('common.save') }} (Ctrl+S)">{{ t("common.save") }} <kbd><span data-mod>⌘</span>S</kbd></button>
+{% else %}
+<button type="submit" form="edit-form" class="btn sm primary keep" title="{{ t('common.save') }} (Ctrl+S)" data-encrypted-save disabled>{{ t("common.save") }} <kbd><span data-mod>⌘</span>S</kbd></button>
+{% endif %}
+<form method="post" action="/edit/{{ paste.slug }}/delete" class="editor-delete-form" data-delete-form data-delete-label="{{ paste.title or paste.slug }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="key" value="{{ key }}">
+    <button type="submit" class="icon-btn danger-icon" title="{{ t('common.delete') }}" aria-label="{{ t('common.delete') }}">{{ icon_delete() }}</button>
+</form>
+{% endblock %}
+
+{% block propbar %}
+<div class="propbar" aria-label="{{ t('editor.props_label') }}">
+    <label class="prop prop-input prop-title">
         <span>{{ t("home.field_title") }}</span>
         <input form="edit-form" type="text" name="title" maxlength="120" placeholder="{{ t('home.title_placeholder') }}" value="{{ form_values.title }}">
     </label>
-    <label class="topbar-field topbar-field-tags">
-        <span>{{ t("home.field_tags") }}</span>
-        <input form="edit-form" type="text" name="tags" maxlength="240" placeholder="{{ t('home.tags_placeholder') }}" value="{{ form_values.tags }}">
+    <label class="prop prop-input prop-slug">
+        <span class="pre">/</span>
+        <input form="edit-form" type="text" name="custom_slug" maxlength="64" value="{{ form_values.custom_slug }}" aria-label="{{ t('home.field_custom_url') }}">
     </label>
-    <label class="topbar-field topbar-field-url">
-        <span>{{ t("home.field_custom_url") }}</span>
-        <input form="edit-form" type="text" name="custom_slug" maxlength="64" value="{{ form_values.custom_slug }}">
+    <label class="prop prop-input">
+        <span>#</span>
+        <input form="edit-form" type="text" name="tags" maxlength="240" placeholder="{{ t('home.field_tags') }}" value="{{ form_values.tags }}" aria-label="{{ t('home.field_tags') }}">
     </label>
-    <label class="topbar-field topbar-field-compact">
+    <label class="prop">
         <span>{{ t("home.field_mode") }}</span>
         <select form="edit-form" name="mode">
             {% for value, label in mode_options %}
-            <option value="{{ value }}" {% if form_values.mode == value %}selected{% endif %}>{{ label }}</option>
+            <option value="{{ value }}" {% if form_values.mode == value %}selected{% endif %} data-short-label="{% if value == 'code' %}{{ t('mode.code_short') }}{% elif value == 'link' %}{{ t('mode.link_short') }}{% elif value == 'markdown' %}{{ t('mode.markdown') }}{% else %}{{ t('mode.auto') }}{% endif %}">{{ label }}</option>
             {% endfor %}
         </select>
     </label>
-    <label class="topbar-field topbar-field-compact">
-        <span>{{ t("home.field_syntax") }}</span>
-        <select form="edit-form" name="syntax" data-syntax-management="{{ syntax_management | default('manual') }}">
-            {% for value, label in syntax_options %}
-            <option value="{{ value }}" {% if form_values.syntax == value %}selected{% endif %}>{{ label }}</option>
+    <label class="prop">
+        <span>{{ t("home.field_visibility") }}</span>
+        <select form="edit-form" name="visibility">
+            {% for value, label in visibility_options %}
+            <option value="{{ value }}" title="{{ t('visibility.' ~ value ~ '_hint') }}" {% if form_values.visibility == value %}selected{% endif %} data-short-label="{{ t('visibility.' ~ value ~ '_short') }}">{{ label }}</option>
             {% endfor %}
         </select>
     </label>
+    <span class="propbar-right">
+        <span class="version-indicator" aria-live="polite">
+            <span class="dot"></span>
+            {% if latest_revision_number %}<span>v{{ latest_revision_number }} → v{{ latest_revision_number + 1 }}</span> · {% endif %}
+            <span data-dirty-indicator data-clean-text="{{ t('editor.version_clean') }}" data-dirty-text="{{ t('editor.version_dirty') }}">{{ t("editor.version_clean") }}</span>
+        </span>
+        <button type="button" class="btn sm ghost" data-history-open title="{{ t('site.recent') }} (Ctrl+Shift+H)">{{ icon_history() }}<span class="btn-label">{{ t("site.recent") }}</span></button>
+        {% if not paste.is_encrypted %}
+        <button type="button" class="btn sm ghost" data-sticker-open title="{{ t('sticker.panel_title') }}">{{ t("sticker.panel_title") }}</button>
+        {% endif %}
+        <button type="button" class="btn sm ghost" data-fullscreen-toggle aria-pressed="false" title="{{ t('publish.fullscreen') }} (F)">{{ icon_fullscreen() }}<span class="btn-label">{{ t("publish.fullscreen") }}</span></button>
+    </span>
 </div>
 {% endblock %}
 
-{% block topbar_actions %}
-<button type="button" class="nav-button" data-history-open title="{{ t('site.recent') }} (Ctrl+Shift+H)">{{ t("site.recent") }}</button>
-{% if not paste.is_encrypted %}
-<button type="button" class="nav-button" data-sticker-open title="{{ t('sticker.panel_title') }}">{{ t("sticker.panel_title") }}</button>
-{% endif %}
-<a href="{{ changes_url }}" class="nav-button" data-editor-link="changes" data-editor-form="edit-form" title="{{ t('common.changes') }} (Ctrl+Shift+L)">{{ t("common.changes") }}</a>
-<a href="/{{ paste.slug }}" class="nav-button" data-editor-link="open" data-editor-form="edit-form" title="{{ t('common.open') }} (Ctrl+Shift+O)">{{ t("common.open") }}</a>
-<button type="button" class="nav-button" data-preview-toggle title="Toggle markdown preview">Preview</button>
-<button type="submit" form="edit-form" class="button primary nav-button" title="{{ t('common.save') }} (Ctrl+S)">{{ t("common.save") }}</button>
-{% endblock %}
-
 {% block content %}
-<section class="surface surface-editor surface-editor-fullscreen">
+<div class="edit-shell">
     {% if collaboration_joined %}
     <div class="message success">{{ t("edit.shared_notice") }}</div>
     {% endif %}
+    {% if unsafe_link_warning %}
+    <div class="message error">{{ t("error.unsafe_link") }}</div>
+    {% endif %}
     {% if error %}
-    <div class="message error">{{ error }}</div>
+    <div class="message error" role="alert">{{ error }}</div>
+    {% endif %}
+    {% if paste.is_encrypted %}
+    <p class="message error" data-encrypted-edit-status hidden
+       data-decrypting-text="{{ t('encrypted.decrypting') }}"
+       data-missing-key-text="{{ t('encrypted.missing_key_edit') }}"
+       data-bad-key-text="{{ t('encrypted.bad_key') }}"
+       data-pending-text="{{ t('encrypted.pending_save') }}"
+       data-encrypt-failed-text="{{ t('encrypted.save_failed') }}"></p>
     {% endif %}
 
-    <form id="edit-form" class="paste-form paste-form-fullscreen" action="/edit/{{ paste.slug }}" method="post" data-paste-form data-markdown-form{% if paste.is_encrypted %} data-encrypted="true"{% endif %}>
+    <form id="edit-form" class="edit-form" action="/edit/{{ paste.slug }}" method="post" data-paste-form data-paste-slug="{{ paste.slug }}" data-markdown-form{% if paste.is_encrypted %} data-encrypted="true"{% endif %}>
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="key" value="{{ key }}">
         {% if paste.is_encrypted %}<input type="hidden" name="encrypted" value="true">{% endif %}
-        <div class="editor-split">
-        <label
-            class="editor-field editor-field-fullscreen {% if validation_error %}has-validation-error{% endif %}"
-            {% if validation_error %}
-            data-validation-line="{{ validation_error.line or '' }}"
-            data-validation-column="{{ validation_error.column or '' }}"
+        <div class="editor-split edit-split{% if paste.is_encrypted %} edit-split-single{% endif %}">
+            <section class="pane-src">
+                <div class="subhead">
+                    <span><b>{{ t("editor.source_title") }}</b> · <span data-status-syntax-inline>{{ mode_chip }}</span></span>
+                    <label class="subhead-field">
+                        <span>{{ t("home.field_syntax") }}</span>
+                        <select form="edit-form" name="syntax" data-syntax-management="{{ syntax_management | default('manual') }}" aria-label="{{ t('home.field_syntax') }}">
+                            {% for value, label in syntax_options %}
+                            <option value="{{ value }}" {% if form_values.syntax == value %}selected{% endif %}>{{ label }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                    {% if not paste.is_encrypted %}<span class="hint">{{ t("editor.split_hint") }}</span>{% endif %}
+                </div>
+                <div class="src-scroll">
+                    <label
+                        class="editor-field editor-field-fullscreen {% if validation_error %}has-validation-error{% endif %}"
+                        {% if validation_error %}
+                        data-validation-line="{{ validation_error.line or '' }}"
+                        data-validation-column="{{ validation_error.column or '' }}"
+                        {% endif %}
+                    >
+                        <span class="validation-line-marker" aria-hidden="true"></span>
+                        <textarea class="editor-source" name="content" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"{% if paste.is_encrypted %} readonly{% endif %}>{{ form_values.content }}</textarea>
+                    </label>
+                </div>
+            </section>
+            {% if not paste.is_encrypted %}
+            <section class="pane-prev" data-editor-preview>
+                <div class="subhead">
+                    <span><b>{{ t("editor.preview_title") }}</b> · {{ t("editor.preview_live") }}</span>
+                    <span class="hint">{{ t("editor.preview_hint") }}</span>
+                </div>
+                <div class="preview-doc prose markdown-body" data-preview-content></div>
+            </section>
             {% endif %}
-        >
-            <span class="validation-line-marker" aria-hidden="true"></span>
-            <textarea class="editor-source" name="content" rows="18" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off">{{ form_values.content }}</textarea>
-        </label>
-        <div class="editor-preview" data-editor-preview hidden>
-            <div class="prose markdown-body" data-preview-content></div>
-        </div>
         </div>
         <div class="editor-footnote">
             {% if paste.is_encrypted %}
             <label class="encrypt-toggle">
                 <input type="checkbox" checked disabled>
-                <span>Encrypted (zero-knowledge) - saved with the key from your link</span>
+                <span>{{ t("edit.encrypted_toggle") }}</span>
             </label>
+            <span class="editor-hint">{{ t("edit.encrypted_hint") }}</span>
             {% endif %}
-            <span class="editor-hint">Link to another paste: [[slug]] or [[slug|text]]</span>
+            <span class="editor-hint">{{ t("visibility.hint") }}</span>
+            <span class="editor-hint">{{ t("home.wiki_hint") }}</span>
         </div>
     </form>
-</section>
+</div>
+
+<button class="btn fullscreen-exit" type="button" data-fullscreen-toggle>{{ t("publish.fullscreen_exit") }} <kbd>Esc</kbd></button>
+
+<div class="mobile-bar">
+    {% if not paste.is_encrypted %}
+    <button class="btn soft mb-panel" type="button" data-preview-toggle aria-pressed="true" hidden>{{ t("common.preview") }} · {{ mode_chip }}</button>
+    {% endif %}
+    {% if not paste.is_encrypted %}
+    <button class="btn primary" type="submit" form="edit-form">{{ t("common.save") }}</button>
+    {% else %}
+    <button class="btn primary" type="submit" form="edit-form" data-encrypted-save disabled>{{ t("common.save") }}</button>
+    {% endif %}
+</div>
 
 {% include "history_panel.html" %}
 {% if not paste.is_encrypted %}
@@ -93,4 +181,20 @@
 {% set sticker_values = paste.stickers | map(attribute="text") | list %}
 {% include "sticker_drawer.html" %}
 {% endif %}
+{% include "_share_dialog.html" %}
+{% endblock %}
+
+{% block statusbar_left %}
+<b data-status-syntax>{{ current_syntax if current_syntax != 'auto' else 'auto' }}</b>
+<span data-status-lines>{{ t("common.lines_count", count=content_lines) }}</span>
+<span data-status-chars>{{ t("common.chars_count", count=content_chars) }}</span>
+{% endblock %}
+
+{% block statusbar_center %}
+<span class="{% if validation_error %}err{% else %}ok{% endif %}" aria-live="polite">{% if validation_error %}✕ {{ t("publish.check_error") }}{% else %}✓ {{ t("publish.check_ok") }}{% endif %}</span>
+{% endblock %}
+
+{% block statusbar_right %}
+<span class="sans"><span data-mod>⌘</span>S — {{ t("editor.save_hint") }}</span>
+<span class="sans">F — {{ t("publish.fullscreen") }}</span>
 {% endblock %}

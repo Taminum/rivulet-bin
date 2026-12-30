@@ -1,91 +1,200 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_sliders, icon_chevron_right, icon_lock, icon_fullscreen, icon_history %}
 
-{% block body_class %}editor-page{% endblock %}
-{% block page_shell_class %}page-shell-editor{% endblock %}
+{% block body_class %}screen-workbench{% endblock %}
+{% block app_class %}is-fixed{% endblock %}
+{% block main_class %}{% endblock %}
 
-{% block topbar_editor %}
-<div class="topbar-editor topbar-editor-6">
-    <label class="topbar-field topbar-field-title">
-        <span>{{ t("home.field_title") }}</span>
-        <input form="paste-form" type="text" name="title" maxlength="120" placeholder="{{ t('home.title_placeholder') }}" value="{{ form_values.title }}">
-    </label>
-    <label class="topbar-field topbar-field-tags">
-        <span>{{ t("home.field_tags") }}</span>
-        <input form="paste-form" type="text" name="tags" maxlength="240" placeholder="{{ t('home.tags_placeholder') }}" value="{{ form_values.tags }}">
-    </label>
-    <label class="topbar-field topbar-field-url">
-        <span>{{ t("home.field_custom_url") }}</span>
-        <input form="paste-form" type="text" name="custom_slug" maxlength="64" placeholder="{{ t('home.slug_placeholder') }}" value="{{ form_values.custom_slug }}">
-    </label>
-    <label class="topbar-field topbar-field-compact">
-        <span>{{ t("home.field_mode") }}</span>
-        <select form="paste-form" name="mode">
-            {% for value, label in mode_options %}
-            <option value="{{ value }}" {% if form_values.mode == value %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label class="topbar-field topbar-field-compact">
-        <span>{{ t("home.field_syntax") }}</span>
-        <select form="paste-form" name="syntax" data-syntax-management="{{ syntax_management | default('manual') }}">
-            {% for value, label in syntax_options %}
-            <option value="{{ value }}" {% if form_values.syntax == value %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
-    </label>
-    <label class="topbar-field topbar-field-compact">
-        <span>{{ t("home.field_expires") }}</span>
-        <select form="paste-form" name="expires">
-            {% for value, label in expire_options %}
-            <option value="{{ value }}" {% if form_values.expires == value %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-        </select>
-    </label>
-</div>
-{% endblock %}
+{% set current_mode = form_values.mode or 'auto' %}
+{% set current_visibility = form_values.visibility or 'unlisted' %}
+{% set current_expires = form_values.expires or 'never' %}
+{% set current_syntax = form_values.syntax or 'auto' %}
+{% set mode_chip = t('mode.code_short') if current_mode == 'code' else (t('mode.link_short') if current_mode == 'link' else (t('mode.markdown') if current_mode == 'markdown' else t('mode.auto'))) %}
+{% set visibility_chip = t('visibility.' ~ current_visibility ~ '_short') %}
+{% set expires_chip = t('publish.chip_never') if current_expires == 'never' else (t('publish.burn_toggle') if current_expires == 'burn' else t('expire.' ~ current_expires)) %}
+{% set content_lines = (form_values.content.count('\n') + 1) if form_values.content else 0 %}
+{% set content_chars = form_values.content | length %}
+{% set file_base = form_values.title or t('publish.file_untitled') %}
+{% set file_ext = 'md' if (current_mode == 'markdown' or current_syntax == 'markdown') else ('url' if current_mode == 'link' else 'txt') %}
+
+{% block topbar_crumb %}<b>{{ t("home.title") }}</b>{% endblock %}
 
 {% block topbar_actions %}
-<button type="button" class="nav-button" data-history-open title="{{ t('site.history') }} (Ctrl+Shift+H)">{{ t("site.history") }}</button>
-<button type="button" class="nav-button" data-sticker-open title="{{ t('sticker.panel_title') }}">{{ t("sticker.panel_title") }}</button>
-<button type="button" class="nav-button" data-preview-toggle title="Toggle markdown preview">Preview</button>
-<button type="submit" form="paste-form" class="button primary nav-button" title="{{ t('common.save') }} (Ctrl+S)">{{ t("common.save") }}</button>
+<button type="button" class="btn sm ghost desk" data-history-open title="{{ t('site.history') }} (Ctrl+Shift+H)">{{ icon_history() }}<span class="btn-label">{{ t("site.history") }}</span></button>
+<button type="button" class="btn sm ghost desk" data-sticker-open title="{{ t('sticker.panel_title') }}">{{ t("sticker.panel_title") }}</button>
+<button type="button" class="btn sm ghost desk" data-fullscreen-toggle aria-pressed="false" title="{{ t('publish.fullscreen') }} (F)">{{ icon_fullscreen() }}<span class="btn-label">{{ t("publish.fullscreen") }}</span></button>
 {% endblock %}
 
 {% block content %}
-<section class="surface surface-editor surface-editor-fullscreen">
-    {% if error %}
-    <div class="message error">{{ error }}</div>
-    {% endif %}
+<form id="paste-form" class="work" action="/publish" method="post" data-paste-form data-markdown-form data-publish-work>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <section class="pane-editor">
+        {% if error %}
+        <div class="message error editor-message" role="alert">{{ error }}</div>
+        {% endif %}
+        <div class="tabstrip">
+            <span class="tab is-on"><span class="fname" data-filename>{{ file_base }}.{{ file_ext }}</span></span>
+            <button type="button" class="btn sm ghost tabstrip-btn" data-preview-toggle title="{{ t('home.preview_toggle_title') }}" aria-pressed="false" hidden>{{ t("common.preview") }}</button>
+            <span class="hint"><span class="dot"></span>{{ t("publish.draft_hint") }}</span>
+        </div>
+        <div class="editor-area">
+            <div class="editor-split">
+                <label
+                    class="editor-field editor-field-fullscreen {% if validation_error %}has-validation-error{% endif %}"
+                    {% if validation_error %}
+                    data-validation-line="{{ validation_error.line or '' }}"
+                    data-validation-column="{{ validation_error.column or '' }}"
+                    {% endif %}
+                >
+                    <span class="validation-line-marker" aria-hidden="true"></span>
+                    <textarea class="editor-source" name="content" rows="18" placeholder="{{ t('home.content_placeholder') }}" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off">{{ form_values.content }}</textarea>
+                </label>
+                <div class="editor-preview" data-editor-preview hidden>
+                    <div class="prose markdown-body" data-preview-content></div>
+                </div>
+            </div>
+        </div>
+        <div class="editor-quickbar" aria-label="{{ t('publish.quickbar_label') }}">
+            <div class="qsummary">
+                <span class="tag"><b data-quickbar-type>{{ mode_chip }}</b></span>
+                <span class="tag" data-quickbar-visibility>{{ visibility_chip }}</span>
+                <span class="tag" data-quickbar-expires>{{ expires_chip }}</span>
+                <span class="tag" data-quickbar-encrypt>{{ t("publish.chip_no_encryption") }}</span>
+                <span class="tag" data-quickbar-tags>{% if form_values.tags %}{{ form_values.tags }}{% else %}{{ t("publish.chip_no_tags") }}{% endif %}</span>
+            </div>
+            <div class="qright">
+                <button class="btn sm ghost" type="button" data-panel-toggle aria-controls="dispatch" aria-expanded="false">{{ t("publish.configure") }}</button>
+                <button class="btn primary" type="submit" form="paste-form" data-publish>{{ t("publish.submit") }} <kbd><span data-mod>⌘</span>↵</kbd></button>
+            </div>
+        </div>
+    </section>
 
-    <form id="paste-form" class="paste-form paste-form-fullscreen" action="/publish" method="post" data-paste-form data-markdown-form>
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <div class="editor-split">
-        <label
-            class="editor-field editor-field-fullscreen {% if validation_error %}has-validation-error{% endif %}"
-            {% if validation_error %}
-            data-validation-line="{{ validation_error.line or '' }}"
-            data-validation-column="{{ validation_error.column or '' }}"
-            {% endif %}
-        >
-            <span class="validation-line-marker" aria-hidden="true"></span>
-            <textarea class="editor-source" name="content" rows="18" placeholder="{{ t('home.content_placeholder') }}" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off">{{ form_values.content }}</textarea>
-        </label>
-        <div class="editor-preview" data-editor-preview hidden>
-            <div class="prose markdown-body" data-preview-content></div>
+    <aside class="dispatch" id="dispatch" data-publish-panel aria-label="{{ t('publish.panel_title') }}">
+        <div class="dispatch-head">
+            <strong>{{ t("publish.title") }}</strong>
+            <button class="collapse" type="button" data-panel-toggle aria-controls="dispatch" aria-expanded="true">{{ t("publish.collapse") }}{{ icon_chevron_right() }}</button>
         </div>
+        <div class="dispatch-body">
+            <div class="fgroup">
+                <div class="flabel"><span>{{ t("home.field_title") }}</span><span class="meta">title</span></div>
+                <input class="input" type="text" name="title" maxlength="120" placeholder="{{ t('home.title_placeholder') }}" value="{{ form_values.title }}" aria-label="{{ t('home.field_title') }}">
+            </div>
+            <div class="fgroup">
+                <div class="flabel"><span>{{ t("home.field_custom_url") }}</span><span class="meta">{{ t("publish.slug_hint") }}</span></div>
+                <label class="input input-with-prefix">
+                    <span class="pre">/</span>
+                    <input type="text" name="custom_slug" maxlength="64" placeholder="{{ t('home.slug_placeholder') }}" value="{{ form_values.custom_slug }}" aria-label="{{ t('home.field_custom_url') }}">
+                </label>
+            </div>
+            <div class="fgroup">
+                <div class="flabel"><span>{{ t("home.field_tags") }}</span><span class="meta">{{ t("publish.tags_hint") }}</span></div>
+                <input class="input" type="text" name="tags" maxlength="240" placeholder="{{ t('home.tags_placeholder') }}" value="{{ form_values.tags }}" aria-label="{{ t('home.field_tags') }}">
+            </div>
+            <div class="fgroup">
+                <div class="flabel"><span>{{ t("publish.type_label") }}</span></div>
+                <div class="seg-control" role="group" aria-label="{{ t('publish.type_label') }}">
+                    {% for value, label in mode_options %}
+                    <button type="button" class="seg-btn {% if current_mode == value %}is-on{% endif %}" data-mode-option="{{ value }}" aria-pressed="{{ 'true' if current_mode == value else 'false' }}">
+                        {% if value == 'code' %}{{ t("mode.code_short") }}{% elif value == 'link' %}{{ t("mode.link_short") }}{% elif value == 'markdown' %}{{ t("mode.markdown") }}{% else %}{{ t("mode.auto") }}{% endif %}
+                    </button>
+                    {% endfor %}
+                </div>
+                <select name="mode" class="input native-select" aria-label="{{ t('publish.type_label') }}">
+                    {% for value, label in mode_options %}
+                    <option value="{{ value }}" {% if form_values.mode == value %}selected{% endif %}
+                        data-short-label="{% if value == 'code' %}{{ t('mode.code_short') }}{% elif value == 'link' %}{{ t('mode.link_short') }}{% elif value == 'markdown' %}{{ t('mode.markdown') }}{% else %}{{ t('mode.auto') }}{% endif %}">{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="fgroup">
+                <div class="flabel"><span>{{ t("home.field_syntax") }}</span><span class="meta" data-syntax-hint>{{ t("publish.syntax_auto_hint") if current_syntax == "auto" else t("publish.syntax_manual_hint") }}</span></div>
+                <select name="syntax" class="input" data-syntax-management="{{ syntax_management | default('auto') }}" aria-label="{{ t('home.field_syntax') }}">
+                    {% for value, label in syntax_options %}
+                    <option value="{{ value }}" {% if form_values.syntax == value %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="fgroup">
+                <div class="flabel"><span>{{ t("home.field_visibility") }}</span><span class="meta">{{ t("publish.access_meta") }}</span></div>
+                <div class="radio-stack" role="radiogroup" aria-label="{{ t('home.field_visibility') }}" title="{{ t('visibility.hint') }}">
+                    {% for value, label in visibility_options %}
+                    <label class="radio-row {% if current_visibility == value %}is-on{% endif %}">
+                        <input type="radio" name="visibility" value="{{ value }}" data-short-label="{{ t('visibility.' ~ value ~ '_short') }}" {% if current_visibility == value %}checked{% endif %}>
+                        <span class="r" aria-hidden="true"></span>
+                        <span class="rt"><strong>{{ label }}</strong><small>{{ t('visibility.' ~ value ~ '_hint') }}</small></span>
+                        <span class="tag-m">{{ value }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="row2">
+                <div class="fgroup">
+                    <div class="flabel"><span>{{ t("home.field_expires") }}</span></div>
+                    <select name="expires" class="input" aria-label="{{ t('home.field_expires') }}">
+                        {% for value, label in expire_options %}
+                        <option value="{{ value }}" data-short-label="{% if value == 'never' %}{{ t('publish.chip_never') }}{% elif value == 'burn' %}{{ t('publish.burn_toggle') }}{% else %}{{ label }}{% endif %}" {% if form_values.expires == value %}selected{% endif %}>{{ t('publish.burn_toggle') if value == 'burn' else label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="fgroup">
+                    <div class="flabel"><span>{{ t("publish.after_read") }}</span></div>
+                    <label class="check-line burn-line">
+                        <input type="checkbox" class="sr-only" data-burn-toggle {% if current_expires == 'burn' %}checked{% endif %}>
+                        <span class="box" aria-hidden="true"></span>
+                        <span><strong>{{ t("publish.burn_toggle") }}</strong></span>
+                    </label>
+                </div>
+            </div>
+            <div class="fgroup">
+                <div class="flabel"><span>{{ t("publish.encryption_label") }}</span><span class="meta">zero-knowledge</span></div>
+                <label class="check-line encrypt-line">
+                    <input type="checkbox" class="sr-only" data-encrypt-toggle>
+                    <span class="box" aria-hidden="true"></span>
+                    {{ icon_lock() }}
+                    <span><strong>{{ t("publish.encryption_title") }}</strong><small>{{ t("publish.encryption_hint") }}</small></span>
+                </label>
+            </div>
+            <p class="publish-hint">{{ t("home.wiki_hint") }}</p>
         </div>
-        <div class="editor-footnote">
-            <label class="encrypt-toggle">
-                <input type="checkbox" data-encrypt-toggle>
-                <span>Encrypt this paste (zero-knowledge)</span>
-            </label>
-            <span class="editor-hint">Link to another paste: [[slug]] or [[slug|text]]</span>
+        <div class="dispatch-foot">
+            <button type="submit" form="paste-form" class="btn primary publish" data-publish><span class="left">{{ t("publish.submit") }}</span><kbd><span data-mod>⌘</span>↵</kbd></button>
+            <div class="publish-note" data-publish-note data-publish-footer="{{ 'user' if current_user else 'guest' }}">{{ t("publish.footer_user" if current_user else "publish.footer_guest", visibility=visibility_chip) }}</div>
         </div>
-    </form>
-</section>
+        <button class="dispatch-rail" type="button" data-panel-toggle aria-label="{{ t('publish.expand') }}" aria-controls="dispatch" aria-expanded="true">
+            {{ icon_sliders() }}
+            <span>{{ t("publish.title") }}</span>
+        </button>
+    </aside>
+</form>
+
+<div class="sheet-backdrop" data-sheet-close></div>
+<div class="mobile-bar">
+    <button class="btn soft mb-panel" type="button" data-panel-toggle aria-controls="dispatch" aria-expanded="false">
+        {{ icon_sliders() }}
+        <span data-mobile-panel-label>{{ t("publish.mobile_label", type=mode_chip) }}</span>
+    </button>
+    <button class="btn primary" type="submit" form="paste-form" data-publish>{{ t("publish.submit") }}</button>
+</div>
+<button class="btn fullscreen-exit" type="button" data-fullscreen-toggle>{{ t("publish.fullscreen_exit") }} <kbd>Esc</kbd></button>
 
 {% include "history_panel.html" %}
 {% set sticker_form_id = "paste-form" %}
 {% set sticker_values = [] %}
 {% include "sticker_drawer.html" %}
+{% endblock %}
+
+{% block statusbar_left %}
+<b data-status-syntax>{{ current_syntax if current_syntax != 'auto' else 'auto' }}</b>
+<span data-status-lines>{{ t("common.lines_count", count=content_lines) }}</span>
+<span data-status-chars>{{ t("common.chars_count", count=content_chars) }}</span>
+{% endblock %}
+
+{% block statusbar_center %}
+<span class="{% if validation_error %}err{% else %}ok{% endif %}" aria-live="polite">{% if validation_error %}✕ {{ t("publish.check_error") }}{% else %}✓ {{ t("publish.check_ok") }}{% endif %}</span>
+{% endblock %}
+
+{% block statusbar_right %}
+<span class="sans"><span data-mod>⌘</span>. — {{ t("publish.status_shortcut_panel") }}</span>
+<span>{{ t("status.utf8") }}</span>
+<span>{{ t("status.lf") }}</span>
 {% endblock %}

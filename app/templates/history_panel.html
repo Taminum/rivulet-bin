@@ -1,16 +1,16 @@
 <div class="history-drawer" data-history-drawer aria-hidden="true">
-    <button type="button" class="history-backdrop" data-history-close aria-label="Close history"></button>
-    <aside class="history-panel">
+    <button type="button" class="history-backdrop" data-history-close aria-label="{{ t('history.close_label') }}"></button>
+    <aside class="history-panel" role="dialog" aria-modal="true" aria-label="{{ t('site.recent') }}">
         <div class="history-panel-header">
             <strong>{{ t("site.recent") }}</strong>
-            <button type="button" class="history-close" data-history-close aria-label="{{ t('site.close') }}">{{ t("site.close") }}</button>
+            <button type="button" class="icon-btn" data-history-close aria-label="{{ t('site.close') }}">×</button>
         </div>
 
         {% if history_items %}
         <div class="history-list">
             {% for item in history_items %}
             <article class="history-item {% if item.is_active %}active{% endif %}">
-                <a class="history-main" href="/{{ item.paste.slug }}" data-history-close>
+                <a class="history-main" href="{{ item.view_url }}" data-history-close>
                     <strong>{{ item.paste.title or item.paste.slug }}</strong>
                     <span>{{ item.paste.slug }}</span>
                 </a>

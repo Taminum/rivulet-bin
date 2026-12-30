@@ -5,16 +5,22 @@ import secrets
 from dataclasses import dataclass
 from functools import lru_cache
 from html import escape
-from urllib.parse import urlparse
 
-import bleach
 import markdown
+import nh3
 from markupsafe import Markup
 from pygments import highlight
 from pygments.formatters import HtmlFormatter
 from pygments.lexers import TextLexer, get_lexer_by_name, guess_lexer
 from pygments.styles import get_all_styles
 from pygments.util import ClassNotFound
+
+from app.task_lists import (
+    inject_task_tokens,
+    render_task_tokens,
+    toggle_task_item as toggle_task_item,
+)
+from app.urls import normalize_external_url
 
 SLUG_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{3,64}$")
 SLUG_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -41,11 +47,22 @@ PYGMENTS_THEMES = (DEFAULT_PYGMENTS_THEME,) + tuple(
     name for name in _PYGMENTS_THEME_CANDIDATES if name in _AVAILABLE_STYLES
 )
 
-MARKDOWN_TAGS = bleach.sanitizer.ALLOWED_TAGS.union(
+MARKDOWN_TAGS = frozenset(
     {
+        "a",
+        "abbr",
+        "acronym",
+        "b",
+        "blockquote",
+        "code",
+        "em",
+        "i",
+        "li",
+        "ol",
+        "strong",
+        "ul",
         "p",
         "pre",
-        "code",
         "h1",
         "h2",
         "h3",
@@ -63,10 +80,11 @@ MARKDOWN_TAGS = bleach.sanitizer.ALLOWED_TAGS.union(
 )
 
 MARKDOWN_ATTRIBUTES = {
-    **bleach.sanitizer.ALLOWED_ATTRIBUTES,
-    "a": ["href", "title", "rel", "target"],
-    "th": ["align"],
-    "td": ["align"],
+    "a": {"href", "title", "rel", "target"},
+    "abbr": {"title"},
+    "acronym": {"title"},
+    "th": {"align"},
+    "td": {"align"},
 }
 
 
@@ -93,13 +111,17 @@ def generate_edit_key() -> str:
 
 
 def looks_like_url(value: str) -> bool:
-    parsed = urlparse(value.strip())
-    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+    cleaned = value.strip()
+    if not cleaned.lower().startswith(("http://", "https://")):
+        return False
+    return normalize_external_url(cleaned) is not None
 
 
 def decide_view_mode(content: str, requested_mode: str, syntax: str) -> tuple[bool, str]:
     if requested_mode == "link":
-        return True, "link"
+        if looks_like_url(content):
+            return True, "link"
+        return False, "code"
 
     if requested_mode == "markdown":
         return False, "markdown"
@@ -117,8 +139,9 @@ def decide_view_mode(content: str, requested_mode: str, syntax: str) -> tuple[bo
 
 
 def render_markdown(content: str) -> Markup:
+    prepared, task_nonce = inject_task_tokens(content)
     rendered = markdown.markdown(
-        content,
+        prepared,
         extensions=[
             "extra",
             "nl2br",
@@ -126,13 +149,14 @@ def render_markdown(content: str) -> Markup:
         ],
         output_format="html5",
     )
-    cleaned = bleach.clean(
+    cleaned = nh3.clean(
         rendered,
         tags=MARKDOWN_TAGS,
         attributes=MARKDOWN_ATTRIBUTES,
-        protocols={"http", "https", "mailto"},
-        strip=True,
+        url_schemes={"http", "https", "mailto"},
+        link_rel=None,
     )
+    cleaned = render_task_tokens(cleaned, task_nonce)
     return Markup(cleaned)
 
 
@@ -153,7 +177,7 @@ def render_code_lines(content: str, syntax: str, style: str = DEFAULT_PYGMENTS_T
         CodeLine(
             number=index,
             html=Markup(
-                bleach.clean(line, tags={"span", "code"}, attributes={"span": ["class"]}, strip=True) or " "
+                nh3.clean(line, tags={"span", "code"}, attributes={"span": {"class"}}, link_rel=None) or " "
             ),
         )
         for index, line in enumerate(highlighted_lines, start=1)
@@ -165,42 +189,8 @@ def render_preview_html(content: str, syntax: str) -> Markup:
     formatter = HtmlFormatter(nowrap=True)
     highlighted = highlight(content or " ", lexer, formatter)
     return Markup(
-        bleach.clean(highlighted, tags={"span", "code"}, attributes={"span": ["class"]}, strip=True) or " "
+        nh3.clean(highlighted, tags={"span", "code"}, attributes={"span": {"class"}}, link_rel=None) or " "
     )
-
-
-TASK_ITEM_RE = re.compile(r"^( {0,3}[-*+] \[)([ xX])(\].*)$")
-_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
-
-
-def toggle_task_item(content: str, index: int) -> tuple[str, bool] | None:
-    lines = (content or "").split("\n")
-    in_fence = False
-    fence_char = ""
-    seen = 0
-    for i, line in enumerate(lines):
-        fence_match = _FENCE_RE.match(line)
-        if fence_match:
-            char = fence_match.group(1)[0]
-            if not in_fence:
-                in_fence, fence_char = True, char
-            elif char == fence_char:
-                in_fence = False
-            continue
-        if in_fence:
-            continue
-
-        match = TASK_ITEM_RE.match(line)
-        if not match:
-            continue
-        if seen == index:
-            was_checked = match.group(2).lower() == "x"
-            new_mark = " " if was_checked else "x"
-            lines[i] = match.group(1) + new_mark + match.group(3)
-            return "\n".join(lines), not was_checked
-        seen += 1
-
-    return None
 
 
 def normalize_pygments_theme(value: str | None) -> str:
@@ -232,12 +222,75 @@ def _build_formatter(style: str) -> HtmlFormatter:
     return HtmlFormatter(nowrap=True)
 
 
+_WIKI_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def _mask_inline_code(line: str) -> str:
+    chars = list(line)
+    index = 0
+    length = len(line)
+    while index < length:
+        if line[index] != "`":
+            index += 1
+            continue
+        run_end = index
+        while run_end < length and line[run_end] == "`":
+            run_end += 1
+        run = line[index:run_end]
+        closing = line.find(run, run_end)
+        if closing == -1:
+            index = run_end
+            continue
+        for position in range(index, closing + len(run)):
+            chars[position] = " "
+        index = closing + len(run)
+    return "".join(chars)
+
+
 def extract_wiki_links(content: str) -> list[str]:
     seen: list[str] = []
-    for match in WIKI_LINK_RE.finditer(content or ""):
-        slug = match.group(1)
-        if slug not in seen:
-            seen.append(slug)
+    in_fence = False
+    fence_char = ""
+    fence_length = 0
+    visible_lines: list[str] = []
+    for raw_line in (content or "").split("\n"):
+        line = raw_line[:-1] if raw_line.endswith("\r") else raw_line
+        stripped = line.lstrip()
+        fence_match = _WIKI_FENCE_RE.match(line)
+        if in_fence:
+            if fence_match and fence_match.group(1)[0] == fence_char and len(fence_match.group(1)) >= fence_length:
+                if not stripped[len(fence_match.group(1)) :].strip():
+                    in_fence = False
+            visible_lines.append("")
+            continue
+        if fence_match:
+            fence = fence_match.group(1)
+            in_fence = True
+            fence_char = fence[0]
+            fence_length = len(fence)
+            visible_lines.append("")
+            continue
+        visible_lines.append(line)
+
+    visible = "\n".join(visible_lines)
+    visible = re.sub(
+        r"<pre\b[^>]*>.*?</pre>",
+        lambda match: " " * len(match.group(0)),
+        visible,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    visible = re.sub(
+        r"<code\b[^>]*>.*?</code>",
+        lambda match: " " * len(match.group(0)),
+        visible,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    for line in visible.split("\n"):
+        masked = _mask_inline_code(line)
+        for match in WIKI_LINK_RE.finditer(masked):
+            slug = match.group(1)
+            if slug not in seen:
+                seen.append(slug)
     return seen
 
 

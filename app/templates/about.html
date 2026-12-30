@@ -1,12 +1,23 @@
 {% extends "base.html" %}
 
+{% block body_class %}about-page{% endblock %}
+{% block topbar_crumb %}<b>{{ t("site.about") }}</b>{% endblock %}
+
+{% block topbar_actions %}
+<a href="/" class="btn sm primary">{{ t("common.new_paste") }}</a>
+{% endblock %}
+
 {% block content %}
 <div class="about-shell">
-    <section class="surface about-hero">
+    <section class="page-head about-hero">
         <p class="eyebrow">{{ t("about.hero_eyebrow") }}</p>
         <h1>{{ site_name }}</h1>
         <p class="about-copy">{{ t("about.hero_copy") }}</p>
         <p class="about-copy">{{ t("about.copy") }}</p>
+        <div class="about-actions">
+            <a class="btn primary" href="/">{{ t("common.new_paste") }}</a>
+            <a class="btn" href="/search">{{ t("common.search") }}</a>
+        </div>
     </section>
 
     <section class="about-grid" aria-label="{{ t('site.about') }}">
@@ -60,14 +71,17 @@
         <h2>{{ t("about.flow_title") }}</h2>
         <div class="about-steps">
             <article class="about-step">
+                <span class="step-num">01</span>
                 <strong>{{ t("about.flow_step_1_title") }}</strong>
                 <p>{{ t("about.flow_step_1_copy") }}</p>
             </article>
             <article class="about-step">
+                <span class="step-num">02</span>
                 <strong>{{ t("about.flow_step_2_title") }}</strong>
                 <p>{{ t("about.flow_step_2_copy") }}</p>
             </article>
             <article class="about-step">
+                <span class="step-num">03</span>
                 <strong>{{ t("about.flow_step_3_title") }}</strong>
                 <p>{{ t("about.flow_step_3_copy") }}</p>
             </article>
