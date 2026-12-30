@@ -5672,7 +5672,7 @@ body.filters-open {
 
 .diff-row {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     border-bottom: 1px solid var(--code-line);
     min-height: 22px;
 }
@@ -5707,9 +5707,8 @@ body.filters-open {
 
 .dcell .dtxt {
     padding: 0 10px 0 8px;
-    white-space: pre;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
     min-width: 0;
     line-height: 1.78;
 }
@@ -6714,10 +6713,6 @@ html:not(.js) .diff-scroll {
         padding: 8px 11px;
         grid-template-columns: 14px minmax(0, 1fr);
         gap: 8px;
-    }
-
-    .rev-item .rl {
-        display: none;
     }
 
     .rev-item .rm {

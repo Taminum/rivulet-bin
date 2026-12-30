@@ -67,3 +67,51 @@ def test_encoded_payload_round_trips_and_hides_raw_markup() -> None:
     assert decoded["stats"] == diff["stats"]
     assert decoded["rows"] == diff["rows"]
     assert any("onerror" in row.get("t", "") for row in decoded["rows"] if row["k"] == "add")
+
+
+def test_identical_large_repetitive_input_skips_matcher(monkeypatch) -> None:
+    def fail(*args, **kwargs):
+        raise AssertionError("SequenceMatcher should not run for identical sources")
+
+    monkeypatch.setattr("app.revision_diff.SequenceMatcher", fail)
+    text = "\n".join(["same"] * 20000)
+    diff = build_revision_diff(text, text)
+    assert diff["has_changes"] is False
+    assert diff["rows"] == []
+    assert diff["base_line_count"] == 20000
+
+
+def test_repetitive_source_only_matches_changed_middle(monkeypatch) -> None:
+    from difflib import SequenceMatcher
+
+    calls: list[tuple[int, int]] = []
+
+    class GuardedMatcher(SequenceMatcher):
+        def __init__(self, isjunk, a, b, autojunk=True):
+            calls.append((len(a), len(b)))
+            super().__init__(isjunk, a, b, autojunk=autojunk)
+
+    monkeypatch.setattr("app.revision_diff.SequenceMatcher", GuardedMatcher)
+    base = ["repeat"] * 10000
+    target = list(base)
+    target[5000] = "changed"
+    diff = build_revision_diff("\n".join(base), "\n".join(target))
+    assert calls == [(1, 1)]
+    assert diff["has_changes"] is True
+    assert diff["stats"] == {"added": 1, "removed": 1, "modified": 1}
+
+
+def test_large_dissimilar_sources_use_bounded_replace_fallback(monkeypatch) -> None:
+    def fail(*args, **kwargs):
+        raise AssertionError("SequenceMatcher should not run for huge middle")
+
+    monkeypatch.setattr("app.revision_diff.SequenceMatcher", fail)
+    base = "\n".join(f"old-{index}" for index in range(5000))
+    target = "\n".join(f"new-{index}" for index in range(5000))
+    diff = build_revision_diff(base, target)
+    assert diff["has_changes"] is True
+    assert diff["stats"] == {"added": 5000, "removed": 5000, "modified": 5000}
+    assert diff["rows"][0]["k"] == "del"
+    assert diff["rows"][-1]["k"] == "add"
+    assert sum(1 for row in diff["rows"] if row["k"] == "del") == 5000
+    assert sum(1 for row in diff["rows"] if row["k"] == "add") == 5000

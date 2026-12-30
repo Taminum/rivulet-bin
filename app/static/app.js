@@ -3232,6 +3232,9 @@ function initializeRevisionWorkbench() {
       go();
     });
     item.addEventListener("keydown", (event) => {
+      if (event.target !== item) {
+        return;
+      }
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
         go();
