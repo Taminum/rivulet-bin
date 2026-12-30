@@ -1,0 +1,160 @@
+{
+  "source": {
+    "repository": "taminum/rivulet-bin",
+    "ref": "main",
+    "commit": "82925092fd2f09f8fcb5fbf4b71d6ea2cea1a2de"
+  },
+  "captured_at": "2026-12-30T12:27:46Z",
+  "capture": {
+    "browser": "Chromium 1255 (Playwright headless)",
+    "base_url": "http://127.0.0.1:8033",
+    "environment": "ENVIRONMENT=development, ENABLE_TITLE_FETCH=0, ENABLE_API_DOCS=0",
+    "fixtures": "Synthetic demo data only (user mike, sre-bot and demo pastes/notes/bookmarks); no real user data or secrets."
+  },
+  "screenshots": [
+    {
+      "file": "01-home-classic-light.png",
+      "route": "/",
+      "viewport": "1440x900",
+      "theme": "classic-light",
+      "language": "en",
+      "description": "Home / publish editor with a demo Markdown draft: checklist, fenced Bash block and a wiki link (Classic palette, light theme).",
+      "width": 1440,
+      "height": 900,
+      "bytes": 71994,
+      "sha256": "bbf85928f6c7d07f4ea3098f9bbe293837af6f495a32639c819f8a3f235dcd3a"
+    },
+    {
+      "file": "02-view-markdown-classic-light.png",
+      "route": "/deploy-runbook",
+      "viewport": "1440x900",
+      "theme": "classic-light",
+      "language": "en",
+      "description": "Paste view: Markdown checklist with interactive checkboxes, fenced code block, resolved wiki links, callout and stickers (Classic light).",
+      "width": 1440,
+      "height": 900,
+      "bytes": 106286,
+      "sha256": "5741702661f6e6d58b4762186f316657e4e92240bf6b2016fc3121c8e1abec0f"
+    },
+    {
+      "file": "03-edit-live-preview-classic-light.png",
+      "route": "/edit/deploy-runbook",
+      "viewport": "1440x900",
+      "theme": "classic-light",
+      "language": "en",
+      "description": "Editor with source and live server-sanitized Markdown preview; property bar shows Mode, Visibility (Public searchable), tags and revision state (Classic light).",
+      "width": 1440,
+      "height": 900,
+      "bytes": 181170,
+      "sha256": "8117342b6ffc2f34d705b00e61fe5ca1aa12d98bf8e22c8f1245575d9d276406"
+    },
+    {
+      "file": "04-account-workspace-classic-light.png",
+      "route": "/account",
+      "viewport": "1440x900",
+      "theme": "classic-light",
+      "language": "en",
+      "description": "Account workspace: Saved / Shared / Bookmarks / Notes / Short links / Settings tabs with filters, calendar, tags and saved paste cards (Classic light).",
+      "width": 1440,
+      "height": 900,
+      "bytes": 185655,
+      "sha256": "a9a250720ef18bc944c30914bef20e1d7cd204023e503e9ea34905c2c8670858"
+    },
+    {
+      "file": "05-revisions-diff-classic-light.png",
+      "route": "/revisions/deploy-runbook",
+      "viewport": "1440x900",
+      "theme": "classic-light",
+      "language": "en",
+      "description": "Revision history with side-by-side split diff between snapshot v2 and current v3, revision list and change statistics (Classic light).",
+      "width": 1440,
+      "height": 900,
+      "bytes": 153742,
+      "sha256": "21802e00bcee2d7a7a4e76548bd66e734984c4ae971dfc82a58e668bf42adcf9"
+    },
+    {
+      "file": "06-confirm-burn-classic-light.png",
+      "route": "/burn-once",
+      "viewport": "1440x900",
+      "theme": "classic-light",
+      "language": "en",
+      "description": "One-time (burn-after-read) link confirmation: content, title and Open Graph metadata stay hidden until the visitor presses Open (Classic light, guest).",
+      "width": 1440,
+      "height": 900,
+      "bytes": 45171,
+      "sha256": "d4022506d57dea963e2b6e51956e1470e045d7a0ba15ce940c56ad6ee830a35b"
+    },
+    {
+      "file": "07-search-classic-light.png",
+      "route": "/search?q=runbook",
+      "viewport": "1440x900",
+      "theme": "classic-light",
+      "language": "en",
+      "description": "Public search: only public, non-expired, non-encrypted pastes are listed; query 'runbook' returns 3 demo results (Classic light, guest).",
+      "width": 1440,
+      "height": 900,
+      "bytes": 90295,
+      "sha256": "47093c4bf900aa60d6232eb18b5157bcfb9ceafc8c99ed8e97066ef3fa61170a"
+    },
+    {
+      "file": "08-view-mobile-classic-light.png",
+      "route": "/deploy-runbook",
+      "viewport": "390x844",
+      "theme": "classic-light",
+      "language": "en",
+      "description": "Mobile view of a Markdown paste at 390×844: metadata wraps, checklist and code block stay readable, action bar pinned at the bottom (Classic light).",
+      "width": 390,
+      "height": 844,
+      "bytes": 70674,
+      "sha256": "3cfa63640d194430a3914d6d79edd2de7a12c0ae938cbe2f2793fa0e047214ba"
+    },
+    {
+      "file": "09-home-classic-dark.png",
+      "route": "/",
+      "viewport": "1440x900",
+      "theme": "classic-dark",
+      "language": "en",
+      "description": "Home / publish editor in the Classic dark theme with the same demo Markdown draft.",
+      "width": 1440,
+      "height": 900,
+      "bytes": 72844,
+      "sha256": "5c62f413bc20154fb125e7230fb30fd6167086f8c8cffca4c49fb4bd1b134fa4"
+    },
+    {
+      "file": "10-home-workbench-light.png",
+      "route": "/",
+      "viewport": "1440x900",
+      "theme": "workbench-light",
+      "language": "en",
+      "description": "Home / publish editor with the alternative Workbench palette (warm orange tokens) in light theme.",
+      "width": 1440,
+      "height": 900,
+      "bytes": 72292,
+      "sha256": "9ed5498f6ddae17230513e452b58baca6a19b0f1a176a33458f125f422c50b0a"
+    },
+    {
+      "file": "11-home-ru-classic-light.png",
+      "route": "/",
+      "viewport": "1440x900",
+      "theme": "classic-light",
+      "language": "ru",
+      "description": "Russian UI (locale ru) home / publish editor with a Russian demo draft (Classic light, guest).",
+      "width": 1440,
+      "height": 900,
+      "bytes": 74868,
+      "sha256": "c20b7d86ff06fdda5417253718f6a806ef9bd2bf7f688ed03b0dfc8b53298c65"
+    },
+    {
+      "file": "12-confirm-burn-ru-classic-light.png",
+      "route": "/burn-once",
+      "viewport": "1440x900",
+      "theme": "classic-light",
+      "language": "ru",
+      "description": "One-time link confirmation in Russian: localized tagline in the status bar and meta description (Classic light, guest).",
+      "width": 1440,
+      "height": 900,
+      "bytes": 49896,
+      "sha256": "3e98954cbd869dc1a45b548548f1c101eb39c38e11df66097757bc551d37f498"
+    }
+  ]
+}
