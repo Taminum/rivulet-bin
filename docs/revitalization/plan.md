@@ -1,6 +1,6 @@
 # RIVU-04 Revitalization — план программы
 
-Статус на 2026-12-29. Источники: ТЗ «RIVU-04 Revitalization» и два ревью (Gemma и Capy RIVU-3) — копии в `~/.capy/artifacts/captain-rivuet-bin/handoffs/rivu-04/`. Матрица закрытия — [closure-matrix.md](closure-matrix.md), продуктовые решения — [decisions.md](decisions.md).
+Статус на 2026-12-30 (волна 4, финализация RC). Источники: ТЗ «RIVU-04 Revitalization» и два ревью (Gemma и Capy RIVU-3) — копии в `~/.capy/artifacts/captain-rivuet-bin/handoffs/rivu-04/`. Матрица закрытия — [closure-matrix.md](closure-matrix.md), продуктовые решения — [decisions.md](decisions.md), handoff-пакет — [handoff.md](handoff.md).
 
 Цель: безопасный, быстрый, узнаваемый self-hosted инструмент для хранения и передачи технической информации, которым приятно пользоваться ежедневно. Это не новый проект и не прототип: сохраняем характер продукта, материалы, прямые ссылки, slug, edit-ссылки, ревизии, закладки, заметки, шифрованные материалы, EN/RU, темы и клавиатурные сценарии. На выходе — единый проверяемый release candidate, а не набор демонстраций и не промежуточный релиз в production.
 
@@ -15,11 +15,12 @@
 - **Definition of Done слайса:** код + регрессионные тесты; зелёный `pytest`; smoke на живом uvicorn (для пользовательских изменений); обновлённые строки `closure-matrix.md` (статус/PR/тест); при изменении контракта — README/`.env.example`/`decisions.md`; без посторонних рефакторингов; CI зелёный; ревью-находки разобраны.
 - **Документы программы** живут в `docs/revitalization/`; финальная актуализация матрицы и handoff-пакета — волна 4.
 
-## Фактическое состояние на 2026-12-29
+## Фактическое состояние на 2026-12-30
 
-- `main` = `f2acec5`; `origin/revitalization` = `89288f1` = `f2acec5` + `ab6f4d2` (PR #2) + `89288f1` (PR #3).
-- `pytest -q` на `89288f1`: 18 passed (test_config — 10, test_csrf — 3, test_search — 5).
-- Оба ревью и ТЗ выполнены на `f2acec583b560f21661adbf441ea4a99ff71bf0d`; `closure-matrix.md` фиксирует расхождения с текущим состоянием ветки.
+- `main` = `f2acec5` (не изменялся); `origin/revitalization` на момент подготовки пакета = `c109d1c` (мерж PR #17). Все слайсы влиты: PR #2, #3, #4, #6, #7, #8, #9, #10, #11, #12, #13, #14, #15, #16, #17. Финальный SHA RC — голова `revitalization` в draft PR #5 после последних мержей (документационный PR волны 4 и возможные фиксы RIVU-19).
+- CI на `c109d1c` (run `52663264548`): 7/7 jobs зелёные — `lint`, `pytest` (SQLite 350 passed, 2 skipped), `postgres` (351 passed, 1 skipped, включая legacy-rehearsal), `browser-e2e` (1 passed), `dependency-audit` (non-blocking, Pillow advisory), `container-smoke`, `docker`.
+- Оба ревью и ТЗ выполнены на `f2acec583b560f21661adbf441ea4a99ff71bf0d`; финальная матрица — 41 `fixed-in-branch`, 3 `deferred` (CM-41, CM-43, CM-44), 0 `in-progress`.
+- RIVU-19 (UX B.2 фаза C: сквозная браузерная верификация, скриншоты в `renders/RIVU-19/after`, живой стенд, фиксы) ещё выполняется на момент подготовки handoff.
 
 ## Волны и потоки
 
@@ -30,38 +31,38 @@
 | RIVU-4 | K1 `/search` (expiry + LIKE), K3 CSRF первого визита, K2 `SECRET_SALT` fail-closed, pytest-каркас `tests/`, `tests.yml` | PR #2 → `ab6f4d2` в `revitalization` |
 | RIVU-5 | S2 PDF Unicode (DejaVuSans, перенос строк), S1 SSRF в title-fetch (пошаговая валидация, пиннинг IP) | PR #3 → `89288f1` в `revitalization` |
 
-### Волна 1 — в работе
+### Волна 1 — сделано
 
-| Поток | Зона | Трек ТЗ | Статус |
+| Поток | Зона | Трек ТЗ | Статус / PR |
 | --- | --- | --- | --- |
-| RIVU-6 | Фундамент: `docs/revitalization/*` (closure-matrix, plan, decisions), CI-триггеры `revitalization`, draft RC-PR `revitalization` → `main` | процесс | в работе (этот поток) |
-| RIVU-7 | UX: разбор текущего UI, 2–3 существенно разные авторские концепции (прототипы/скриншоты), рекомендация; выбор концепции — за владельцем | UX §4 | в работе |
-| RIVU-8 | P0-01: модель видимости `unlisted`/`public`/`private`, единый предикат доступа и срока жизни, поиск, очистка, UI-селектор, тесты | P0-01 | в работе |
-| RIVU-9 | P0-05 остаток + P1-04 аккаунт: logout POST/CSRF, инвалидация сессий, Secure cookie, права (коллаборатор вместо owner, удаление анонимной по edit-ключу), смена пароля, удаление аккаунта, rate limit, Swagger off, доверенный прокси | P0-05, P1-04 | в работе |
+| RIVU-6 | Фундамент: `docs/revitalization/*` (closure-matrix, plan, decisions), CI-триггеры `revitalization`, draft RC-PR `revitalization` → `main` | процесс | сделано, PR #4 (`999ed0f`), RC-PR #5 |
+| RIVU-7 | UX: разбор текущего UI, 3 авторские концепции (прототипы/скриншоты), рекомендация; владелец выбрал B «Пульт» и утвердил B.2 «Refined Workbench» | UX §4 | сделано (артефакты RIVU-7; без PR в репо) |
+| RIVU-8 | P0-01: модель видимости `unlisted`/`public`/`private`, единый предикат доступа и срока жизни, поиск, очистка, UI-селектор, тесты | P0-01 | сделано, PR #7 (`a499b43`) |
+| RIVU-9 | P0-05 остаток + P1-04 аккаунт: logout POST/CSRF, инвалидация сессий, Secure cookie, права (коллаборатор вместо owner, удаление анонимной по edit-ключу), смена пароля, удаление аккаунта, rate limit, Swagger off, доверенный прокси | P0-05, P1-04 | сделано, PR #6 (`fc0ea5a`) |
 
-### Волна 2 — следующая
+### Волна 2 — сделано
 
-| Поток / трек | Зона | Ключевые строки матрицы |
-| --- | --- | --- |
-| P0-02 | Атомарный расход просмотров (SQLite + PostgreSQL), страница «Открыть», raw/PDF для ограниченных, no-store/Open Graph, гонки slug/ревизий, ревизия при toggle | CM-11, CM-12, CM-13, CM-14, CM-15, CM-22 |
-| P0-03 + P0-04 остаток | Строгая валидация URL (link/import/bookmarks), санитизация live-preview, CSP без `unsafe-inline`, title-fetch опционален/асинхронен/ограничен | CM-09, CM-10, CM-42 |
-| P1-02 | Импорт/экспорт v2 (`is_encrypted`, stickers, ревизии, лимиты, транзакционность), E2E-поток (Save до расшифровки, sessionStorage) | CM-17, CM-18, CM-21 |
-| P1-03 остаток | Live preview под CodeMirror, чек-листы parse/render/toggle, wiki-ссылки вне code, автодетект синтаксиса, retention ревизий | CM-19, CM-22, CM-23, CM-24 |
-| P1-04 остаток | PWA/SW scope и политика кэша, reserved slugs, пагинация профиля, модалки/Escape/clipboard, i18n-паритет и сырые ключи | CM-25, CM-26, CM-27, CM-28, CM-35 |
+| Поток / трек | Зона | Ключевые строки матрицы | PR |
+| --- | --- | --- | --- |
+| P0-02 | Атомарный расход просмотров (SQLite + PostgreSQL), страница «Открыть», raw/PDF для ограниченных, no-store/Open Graph, гонки slug/ревизий, ревизия при toggle | CM-11, CM-12, CM-13, CM-14, CM-15, CM-22 | PR #8 (`7a63e81`) |
+| P0-03 + P0-04 остаток | Строгая валидация URL (link/import/bookmarks), санитизация live-preview, CSP без `unsafe-inline`, title-fetch опционален/асинхронен/ограничен | CM-09, CM-10, CM-42 | PR #10 (`92e456b`) |
+| P1-02 | Импорт/экспорт v2 (`is_encrypted`, stickers, ревизии, лимиты, транзакционность), E2E-поток (Save до расшифровки, sessionStorage) | CM-17, CM-18, CM-21 | PR #9 (`e1ac0da`) |
+| P1-03 остаток | Live preview под CodeMirror, чек-листы parse/render/toggle, wiki-ссылки вне code, автодетект синтаксиса, retention ревизий | CM-19, CM-22, CM-23, CM-24 | PR #13 (`aa8b300`) + PR #14 (`9d5d1ad`) |
+| P1-04 остаток | PWA/SW scope и политика кэша, reserved slugs, пагинация профиля, модалки/Escape/clipboard, i18n-паритет и сырые ключи | CM-25, CM-26, CM-27, CM-28, CM-35 | PR #12 (`c69a374`) |
 
-### Волна 3
+### Волна 3 — сделано
 
-| Поток / трек | Зона | Ключевые строки матрицы |
-| --- | --- | --- |
-| P1-01 | Alembic (baseline + миграции), проверка на реальном PostgreSQL, `BOOLEAN`/`TIMESTAMPTZ`, backup/restore, UTC/expiry | CM-16 |
-| P2 | Декомпозиция `services.py`, lifespan, пути статики/шаблонов, lock-файл, ruff/pip-audit, замена заброшенных библиотек после проверки, CI с PostgreSQL и Playwright, README, healthcheck, перф-замеры, лицензии vendor | CM-32, CM-36, CM-37, CM-39, CM-40 |
-| UX-реализация | Реализация выбранной концепции: шаблоны/CSS/JS, скриншоты до/после, живой стенд | UX §4 |
+| Поток / трек | Зона | Ключевые строки матрицы | PR |
+| --- | --- | --- | --- |
+| P1-01 | Alembic (baseline + миграции), проверка на реальном PostgreSQL, `BOOLEAN`/`TIMESTAMPTZ`, backup/restore, UTC/expiry | CM-16 | PR #11 (`f13a3c8`) |
+| P2 | Декомпозиция `services.py`, lifespan, пути статики/шаблонов, lock-файл, ruff/pip-audit, замена заброшенных библиотек после проверки, CI с PostgreSQL и Playwright, README, healthcheck, перф-замеры, лицензии vendor | CM-32, CM-36, CM-37, CM-39, CM-40 | PR #15 (`adf9208`) |
+| UX-реализация | B.2 «Refined Workbench»: дизайн-система и основные экраны; кабинет и сравнение ревизий; скриншоты до/после | UX §4 | PR #16 (`237faa0`), PR #17 (`c109d1c`) |
 
-### Волна 4 — финал
+### Волна 4 — финал (в работе)
 
-- Финальная верификация по обязательной матрице регрессии ТЗ §6 (Auth/CSRF, Access/expiry, Burn, XSS/URL/SSRF, Storage, Editor, PWA, UI).
-- Актуализация `closure-matrix.md` (все строки, тесты, остаточный долг) и handoff-пакет ТЗ §7.
-- Draft RC-PR `revitalization` → `main` переводится в ready только после закрытия всех P0 и согласования остаточных P1/P2; мерж — владелец после независимого аудита Джеммы.
+- Финальная верификация по обязательной матрице регрессии ТЗ §6 (Auth/CSRF, Access/expiry, Burn, XSS/URL/SSRF, Storage, Editor, PWA, UI) — RIVU-19 (браузерная фаза C, скриншоты, живой стенд) ещё выполняется.
+- Актуализация `closure-matrix.md`, `decisions.md` и handoff-пакет ТЗ §7 — сделано в документационном PR волны 4; чистая установка, smoke, ruff/pip-audit/Node/Playwright и `docker compose config` проверены локально, CI на `c109d1c` — 7/7.
+- Draft RC-PR #5 `revitalization` → `main` переводится в ready только после завершения RIVU-19, закрытия всех P0 и согласования остаточных P1/P2/решений владельца; мерж — владелец после независимого аудита Джеммы.
 
 ## Границы владения файлами
 
@@ -110,14 +111,15 @@ RC передаётся владельцу и Джемме одним пакет
 
 ## Ограничения среды
 
-- Docker Desktop на устройстве Home (Windows) не запущен → локальный PostgreSQL недоступен; PG-проверки — в CI (service postgres), на облачной машине или после запуска Docker Desktop.
-- Потоки работают в своих worktree; для локального запуска приложения используется `.venv` основного клона `C:\Users\user\Documents\Claude\Rivulet Bin\.venv` (Python 3.11).
+- Docker Desktop на устройстве Home (Windows) не запущен → локальный PostgreSQL и сборка образа недоступны; PG-проверки и `container-smoke`/`docker` идут в CI (`postgres:16` service, build + smoke), локально проверены `docker compose config`, SQLite-стенд и Alembic. Docker Compose-конфиг с dev-`.env` валиден; пустой `SECRET_SALT` отклоняется интерполяцией.
+- Потоки работают в своих worktree; для локальных прогонов используется свежий venv (`~/.capy/work/rivu-20/venv`, Python 3.11.9) и `.venv` основного клона.
 - Боевые `.env`, `pastebin.db`, настоящие paste/edit/decryption keys и пользовательские материалы не читаем и не публикуем; для всех работ — отдельный стенд и синтетические данные. Production не изменяем, деструктивные операции на пользовательских данных не запускаем.
 - Ветку `main` и GHCR не трогаем до приёмки RC.
 
 ## Открытые вопросы владельцу
 
-- Выбор UX-концепции — когда RIVU-7 принесёт 2–3 варианта.
-- Docker Desktop для локального PostgreSQL (опционально; альтернатива — CI/облачная машина).
-- Лицензия проекта: ТЗ запрещает назначать её за владельца; до решения файл `LICENSE` не добавляем.
-- Существующие установки с потенциально дефолтным `SECRET_SALT`: не заявляем компрометацию как факт; при подозрении — информировать владельца и предложить план ротации/инвалидации (P0-05).
+- Лицензия проекта: ТЗ запрещает назначать её за владельца; до решения файл `LICENSE` не добавляем (CM-43).
+- Остаточный Pillow `CVE-2026-137940`: fix versions нет; требуется явное принятие риска до выхода фикса (CM-44).
+- Мерж RC PR #5 `revitalization` → `main` и production-миграция: только после завершения RIVU-19, независимого аудита Джеммы и решения владельца (с backup/restore).
+- Существующие установки с потенциально дефолтным `SECRET_SALT`: не заявляем компрометацию как факт; при подозрении — ротация соли/инвалидация сессий по решению владельца.
+- RIVU-19: финальный набор скриншотов `renders/RIVU-19/after` и живой стенд для владельца — ожидаются по завершении потока.

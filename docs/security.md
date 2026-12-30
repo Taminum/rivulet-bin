@@ -35,9 +35,10 @@ Session cookie `rivulet_session` is an HMAC-SHA256-signed token containing
 `session_epoch`, and a per-login random nonce. Tokens are unique per login.
 The server rejects a token whose `session_version` or `session_epoch` no
 longer matches the user row. The random `session_epoch` is created with each
-account (and backfilled for existing rows during startup migration), so a
-cookie from a deleted account cannot authenticate a newly registered account
-even when SQLite reuses the deleted numeric `user_id`.
+account (and backfilled for existing rows by Alembic migration
+`0002_revitalization_schema`), so a cookie from a deleted account cannot
+authenticate a newly registered account even when SQLite reuses the deleted
+numeric `user_id`.
 
 - **Logout** is `POST /logout` with a CSRF token. It increments
   `session_version` atomically in the database (`UPDATE ... SET
@@ -162,6 +163,7 @@ Limits use the client IP resolved through the trusted proxy configuration:
 | Edit save | `edit:{ip}` | 20 / 60 s |
 | External title fetch | `title-fetch:{ip}` | 10 / 60 s (over limit skips fetch, publish still succeeds) |
 | Markdown preview | `preview:{ip}` | 120 / 60 s (over limit falls back to plain text) |
+| Syntax detection | `detect-syntax:{ip}` | 240 / 60 s |
 | Search | `search:{ip}` | 30 / 60 s |
 | PDF export | `pdf:{ip}` | 10 / 60 s |
 | Profile import | `import:{user_id}` | 5 / 300 s |

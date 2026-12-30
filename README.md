@@ -39,7 +39,7 @@ Put the generated value in `SECRET_SALT`, set a unique `POSTGRES_PASSWORD` (and 
 docker compose up -d
 ```
 
-Compose sets `ENVIRONMENT=production` and refuses to start if `SECRET_SALT` is empty or a known placeholder such as `change-me-in-production` or `change-me-before-production`. The app container waits for the PostgreSQL healthcheck, runs `alembic upgrade head` in `docker-entrypoint.sh`, then starts Uvicorn. Both services have healthchecks (`/healthz` for the app); check readiness with:
+Compose sets `ENVIRONMENT=production`. If `SECRET_SALT` is empty, Compose refuses to start; if it is a known placeholder such as `change-me-in-production` or `change-me-before-production`, the app fails closed at startup. The app container waits for the PostgreSQL healthcheck, runs `alembic upgrade head` in `docker-entrypoint.sh`, then starts Uvicorn. Both services have healthchecks (`/healthz` for the app); check readiness with:
 
 ```bash
 docker compose ps
@@ -81,7 +81,7 @@ alembic upgrade head
 uvicorn app.main:app --reload --port 15212
 ```
 
-The schema is managed by Alembic; run `alembic upgrade head` before the first start and after pulling a new version. No `.env` file is required for local development: if `SECRET_SALT` is unset, the app generates an ephemeral random salt and logs a warning, so sessions reset on each restart. Set `SECRET_SALT` explicitly (or create a `.env` with a real value) if sessions should survive restarts.
+The schema is managed by Alembic; run `alembic upgrade head` before the first start and after pulling a new version. No `.env` file is required for local development: if `SECRET_SALT` is unset, the app generates an ephemeral random salt and logs a warning, so sessions reset on each restart. Set `SECRET_SALT` explicitly in the environment (or start Uvicorn with `--env-file .env`; `python-dotenv` is part of the runtime lock) if sessions should survive restarts. Plain `uvicorn app.main:app` does not read `.env` by itself.
 
 Then open [http://localhost:15212](http://localhost:15212).
 
@@ -232,7 +232,7 @@ Never rely on a downgrade as a substitute for a backup. Do not run migrations ag
 ## Maintenance
 
 - **Health check:** `GET /healthz` returns `{"status":"ok"}`. Docker and Compose probe it via Python’s `urllib` (no extra tools in the image).
-- **Expired material:** purged at startup and lazily when an expired paste is opened or `/search` runs. Burned view-limited rows are retained only for the reveal-grant TTL (`REVEAL_GRANT_TTL_SECONDS`, 600 s) and then removed on the next cleanup.
+- **Expired material:** purged at startup and lazily when an expired paste is opened or `/search` runs. Burned view-limited rows are retained only for the reveal-grant TTL (the code constant `REVEAL_GRANT_TTL_SECONDS` in `app/security.py`, 600 s; not an environment variable) and then removed on the next cleanup.
 - **Revision volume:** run `python scripts/revision_metrics.py` against `DATABASE_URL`; history is never auto-truncated. Any manual cleanup must follow the backup-and-confirm procedure in [docs/revisions.md](docs/revisions.md).
 - **Upgrades:** back up first, run `alembic upgrade head`, verify `/healthz` and a few existing slugs, then deploy the matching app version. The Docker entrypoint migrates before Uvicorn starts; if the schema is missing or outdated, startup fails with a clear message.
 - **Logs and keys:** access logs redact `key=` query values; never log `SECRET_SALT`, edit keys or decryption keys.
