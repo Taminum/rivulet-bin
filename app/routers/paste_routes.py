@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -53,7 +55,7 @@ from fastapi.responses import (
     RedirectResponse,
     Response,
 )
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import (
     Session,
@@ -202,6 +204,17 @@ def _build_paste_pdf(paste: Paste) -> bytes:
         _write_pdf_line(pdf, text, FPDFException)
 
     return bytes(pdf.output())
+
+
+def _paste_revision_stats(session: Session, paste_id: int) -> tuple[int, int]:
+    row = session.execute(
+        select(func.max(PasteRevision.revision_number), func.count(PasteRevision.id)).where(
+            PasteRevision.paste_id == paste_id
+        )
+    ).one()
+    latest = int(row[0] or 0)
+    count = int(row[1] or 0)
+    return count, latest
 
 
 def _private_link_key(paste: Paste, current_user, key: str | None) -> str | None:
@@ -625,6 +638,24 @@ def edit_paste_form(
         and not paste.is_encrypted
         and normalize_external_url(paste.content) is None
     )
+    link_key = _private_link_key(paste, current_user, key)
+    public_url = _append_key(
+        _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
+        link_key,
+    )
+    raw_url = _append_key(
+        _public_url(request, settings, request.url_for("raw_paste", slug=paste.slug).path),
+        link_key,
+    )
+    pdf_url = _append_key(
+        _public_url(request, settings, request.url_for("export_pdf", slug=paste.slug).path),
+        link_key,
+    )
+    share_edit_url = _public_url(
+        request, settings, request.url_for("edit_paste_form", slug=paste.slug).path
+    )
+    share_edit_url = f"{share_edit_url}?{urlencode({'key': paste.edit_key})}"
+    revision_count, latest_revision_number = _paste_revision_stats(session, paste.id)
     return templates.TemplateResponse(
         request=request,
         name="edit.html",
@@ -637,6 +668,12 @@ def edit_paste_form(
             key=form_key,
             changes_url=_changes_url(request, paste, current_user, key),
             view_url=_paste_view_url(request, paste, current_user, key),
+            public_url=public_url,
+            raw_url=raw_url,
+            pdf_url=pdf_url,
+            share_edit_url=share_edit_url,
+            revision_count=revision_count,
+            latest_revision_number=latest_revision_number,
             collaboration_joined=collaboration_joined,
             unsafe_link_warning=unsafe_link_warning,
             syntax_management="manual",
@@ -1341,6 +1378,18 @@ def view_paste(
         if key and has_valid_edit_key(paste, key) and not _can_user_edit_paste(paste, current_user)
         else None
     )
+    public_url = _append_key(
+        _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
+        link_key,
+    )
+    share_raw_url = _public_url(request, settings, raw_url)
+    share_pdf_url = _public_url(request, settings, pdf_url)
+    share_edit_url = _public_url(
+        request, settings, request.url_for("edit_paste_form", slug=paste.slug).path
+    )
+    if can_edit:
+        share_edit_url = f"{share_edit_url}?{urlencode({'key': paste.edit_key})}"
+    revision_count, _latest_revision = _paste_revision_stats(session, paste.id)
 
     if paste.is_encrypted:
         response = templates.TemplateResponse(
@@ -1369,6 +1418,12 @@ def view_paste(
                 expiry_text=_expiry_status_text(paste, current_language),
                 backlinks=[],
                 pygments_css="",
+                public_url=public_url,
+                share_raw_url=share_raw_url,
+                share_pdf_url=share_pdf_url,
+                share_edit_url=share_edit_url,
+                revision_count=revision_count,
+                copy_payload_b64=base64.b64encode(paste.content.encode("utf-8")).decode("ascii"),
             ),
         )
         if sensitive_view:
@@ -1413,6 +1468,12 @@ def view_paste(
             backlinks=paste_backlinks(session, paste, current_user, key),
             pygments_css=pygments_theme_css(pygments_theme),
             unsafe_link=unsafe_link,
+            public_url=public_url,
+            share_raw_url=share_raw_url,
+            share_pdf_url=share_pdf_url,
+            share_edit_url=share_edit_url,
+            revision_count=revision_count,
+            copy_payload_b64=base64.b64encode(paste.content.encode("utf-8")).decode("ascii"),
         ),
     )
     if sensitive_view:

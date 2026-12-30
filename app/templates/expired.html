@@ -1,23 +1,28 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_history %}
+
+{% block body_class %}state-page{% endblock %}
+{% block topbar_crumb %}<b>{{ t("expired.title") }}</b>{% endblock %}
 
 {% block content %}
-<section class="page-titlebar">
-    <div>
+<section class="state-shell">
+    <div class="state-card surface">
+        <div class="state-icon" aria-hidden="true">{{ icon_history() }}</div>
         <p class="eyebrow">{{ t("expired.eyebrow") }}</p>
         <h1>{{ t("expired.title") }}</h1>
-        <p class="meta-line">
+        <p class="state-copy">
             {% if reason == "views" %}
-            <span>{{ t("expired.reason_views") }}</span>
+            {{ t("expired.reason_views") }}
             {% elif expired_at %}
-            <span>{{ t("expired.reason_time", date=expired_at.strftime('%Y-%m-%d %H:%M UTC')) }}</span>
+            {{ t("expired.reason_time", date=expired_at.strftime('%Y-%m-%d %H:%M UTC')) }}
             {% else %}
-            <span>{{ t("expired.reason_time_generic") }}</span>
+            {{ t("expired.reason_time_generic") }}
             {% endif %}
         </p>
-    </div>
-    <div class="view-actions">
-        <a class="button secondary" href="/search">{{ t("common.search") }}</a>
-        <a class="button primary" href="/">{{ t("home.title") }}</a>
+        <div class="form-actions state-actions">
+            <a class="btn primary" href="/">{{ t("error.back_home") }}</a>
+            <a class="btn ghost" href="/search">{{ t("common.search") }}</a>
+        </div>
     </div>
 </section>
 {% endblock %}

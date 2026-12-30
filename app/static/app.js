@@ -38,9 +38,11 @@ const accountShell = document.querySelector("[data-account-view-default]");
 const bookmarkDialog = document.querySelector("[data-bookmark-dialog]");
 const tagsDialog = document.querySelector("[data-tags-dialog]");
 const shareDialog = document.querySelector("[data-share-dialog]");
+const commandPalette = document.querySelector("[data-command-palette]");
 const notePreviewDialog = document.querySelector("[data-note-preview-dialog]");
 const noteDialog = document.querySelector("[data-note-dialog]");
 const preferencesForm = document.querySelector("[data-preferences-form]");
+let publishWorkbench = null;
 
 function themeLabel(themePreference) {
   return UI_MESSAGES.themeLabels?.[themePreference] || themePreference[0].toUpperCase() + themePreference.slice(1);
@@ -62,10 +64,37 @@ function applyTheme(themePreference) {
   document.documentElement.dataset.theme = resolvedTheme;
   document.documentElement.dataset.themePreference = nextPreference;
 
+  const toggleLabel = formatMessage(UI_MESSAGES.themeToggleLabel || "Theme: {theme}", {
+    theme: themeLabel(nextPreference),
+  });
   for (const button of document.querySelectorAll("[data-theme-toggle]")) {
-    button.textContent = themeLabel(nextPreference);
-    button.setAttribute("title", themeLabel(nextPreference));
+    button.setAttribute("aria-label", toggleLabel);
+    button.setAttribute("title", toggleLabel);
+    button.dataset.themePreference = nextPreference;
   }
+  updateThemeMeta(resolvedTheme);
+}
+
+function updateThemeMeta(resolvedTheme) {
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute("content", resolvedTheme === "dark" ? "#10171b" : "#edf1f0");
+  }
+}
+
+function currentThemePreference() {
+  return localStorage.getItem(THEME_KEY) || document.documentElement.dataset.themePreference || "dark";
+}
+
+function cycleTheme() {
+  const current = currentThemePreference();
+  const nextIndex = (THEME_VALUES.indexOf(current) + 1) % THEME_VALUES.length;
+  const nextTheme = THEME_VALUES[nextIndex];
+  localStorage.setItem(THEME_KEY, nextTheme);
+  applyTheme(nextTheme);
+  showToast(formatMessage(UI_MESSAGES.themeToggleLabel || "Theme: {theme}", {
+    theme: themeLabel(nextTheme),
+  }));
 }
 
 function triggerEditorLink(form, action) {
@@ -100,6 +129,12 @@ function handleEditorShortcut(event, form, editor = null, textarea = null) {
   }
 
   if (primaryModifier && !event.altKey && !event.shiftKey && event.code === "KeyS") {
+    event.preventDefault();
+    form.requestSubmit();
+    return true;
+  }
+
+  if (primaryModifier && !event.altKey && !event.shiftKey && event.key === "Enter") {
     event.preventDefault();
     form.requestSubmit();
     return true;
@@ -384,6 +419,35 @@ function populateNoteDialog(button = null) {
   }
 }
 
+function getCopyButtonLabel(button) {
+  const label = button.querySelector("[data-btn-label]");
+  return (label || button).textContent || "";
+}
+
+function setCopyButtonLabel(button, text) {
+  const label = button.querySelector("[data-btn-label]");
+  (label || button).textContent = text;
+}
+
+function copyButtonDefaultLabel(button) {
+  if (!button.hasAttribute("data-copy-default-label")) {
+    button.setAttribute("data-copy-default-label", getCopyButtonLabel(button));
+  }
+  return button.getAttribute("data-copy-default-label") || "";
+}
+
+function showCopyFeedback(scope) {
+  if (!scope) {
+    return;
+  }
+  const feedback = scope.querySelector("[data-share-copied]");
+  if (!feedback) {
+    return;
+  }
+  feedback.classList.add("is-on");
+  window.setTimeout(() => feedback.classList.remove("is-on"), 2000);
+}
+
 function populateShareDialog(button) {
   if (!shareDialog || !button) {
     return;
@@ -391,10 +455,27 @@ function populateShareDialog(button) {
 
   const title = button.getAttribute("data-share-title") || UI_MESSAGES.pasteLinks || "Paste links";
   const slug = button.getAttribute("data-share-slug") || "";
-  const publicUrl = button.getAttribute("data-share-public-url") || "";
-  const rawUrl = button.getAttribute("data-share-raw-url") || "";
-  const editUrl = button.getAttribute("data-share-edit-url") || "";
+  const sub = button.getAttribute("data-share-sub") || slug;
+  let publicUrl = button.getAttribute("data-share-public-url") || "";
+  let rawUrl = button.getAttribute("data-share-raw-url") || "";
+  const pdfUrl = button.getAttribute("data-share-pdf-url") || "";
+  let editUrl = button.getAttribute("data-share-edit-url") || "";
   const hasRaw = button.getAttribute("data-share-has-raw") === "true";
+  const hasPdf = button.getAttribute("data-share-has-pdf") === "true";
+  const hasEdit = button.getAttribute("data-share-has-edit") !== "false";
+  const isEncrypted = button.getAttribute("data-share-encrypted") === "true";
+  const keyFragment = isEncrypted && window.location.hash && window.location.hash.indexOf("#key=") === 0
+    ? window.location.hash
+    : "";
+  const withKey = (value) => {
+    if (!value || !keyFragment || value.indexOf("#key=") !== -1) {
+      return value;
+    }
+    return value + keyFragment;
+  };
+  publicUrl = withKey(publicUrl);
+  rawUrl = withKey(rawUrl);
+  editUrl = withKey(editUrl);
 
   const titleNode = shareDialog.querySelector("[data-share-dialog-title]");
   const slugNode = shareDialog.querySelector("[data-share-dialog-slug]");
@@ -402,24 +483,52 @@ function populateShareDialog(button) {
     titleNode.textContent = title;
   }
   if (slugNode) {
-    slugNode.textContent = slug;
+    slugNode.textContent = sub || slug;
   }
 
-  for (const [field, value] of Object.entries({ public: publicUrl, raw: rawUrl, edit: editUrl })) {
+  for (const [field, value] of Object.entries({ public: publicUrl, raw: rawUrl, pdf: pdfUrl, edit: editUrl })) {
     const input = shareDialog.querySelector(`[data-share-input="${field}"]`);
+    const display = shareDialog.querySelector(`[data-share-display="${field}"]`);
     const copyButton = shareDialog.querySelector(`[data-share-copy="${field}"]`);
     if (input) {
       input.value = value;
     }
+    if (display) {
+      display.textContent = value;
+    }
     if (copyButton) {
       copyButton.setAttribute("data-copy", value);
-      copyButton.textContent = UI_MESSAGES.copy || "Copy";
+      copyButton.classList.remove("is-copy-error");
+      const defaultLabel = copyButtonDefaultLabel(copyButton);
+      setCopyButtonLabel(
+        copyButton,
+        field === "public" && copyButton.hasAttribute("data-share-main-copy")
+          ? defaultLabel
+          : (UI_MESSAGES.copy || "Copy"),
+      );
     }
   }
 
-  const rawRow = shareDialog.querySelector('[data-share-row="raw"]');
-  if (rawRow) {
-    rawRow.hidden = !hasRaw;
+  const pdfLink = shareDialog.querySelector("[data-share-pdf-link]");
+  if (pdfLink) {
+    pdfLink.setAttribute("href", pdfUrl);
+  }
+
+  const rowVisibility = { raw: hasRaw, pdf: hasPdf, edit: hasEdit };
+  for (const [field, visible] of Object.entries(rowVisibility)) {
+    const row = shareDialog.querySelector(`[data-share-row="${field}"]`);
+    if (row) {
+      row.hidden = !visible;
+    }
+  }
+
+  const warn = shareDialog.querySelector("[data-share-warn]");
+  if (warn) {
+    warn.hidden = !hasEdit;
+  }
+
+  for (const feedback of shareDialog.querySelectorAll("[data-share-copied]")) {
+    feedback.classList.remove("is-on");
   }
 }
 
@@ -763,6 +872,14 @@ function shouldWrapEditor(mode, syntax) {
   return mode === "markdown" || syntax === "markdown";
 }
 
+function updateStatusSyntax(syntaxField) {
+  const node = document.querySelector("[data-status-syntax]");
+  if (!node || !syntaxField) {
+    return;
+  }
+  node.textContent = syntaxField.value || "auto";
+}
+
 function updateEditorLanguage(editor, syntaxField, modeField) {
   if (!editor) {
     return;
@@ -772,6 +889,7 @@ function updateEditorLanguage(editor, syntaxField, modeField) {
   const mode = modeField?.value || "auto";
   editor.setOption("mode", getEditorMode(syntax, mode));
   editor.setOption("lineWrapping", shouldWrapEditor(mode, syntax));
+  updateStatusSyntax(syntaxField);
 }
 
 function getCharacterOffset(text, line, column) {
@@ -937,6 +1055,12 @@ function buildCodeEditor(form, textarea, syntaxField, modeField, wrapper) {
       "Cmd-S"() {
         form.requestSubmit();
       },
+      "Ctrl-Enter"() {
+        form.requestSubmit();
+      },
+      "Cmd-Enter"() {
+        form.requestSubmit();
+      },
       "Ctrl-Q"(cm) {
         cm.foldCode(cm.getCursor());
       },
@@ -1041,11 +1165,7 @@ if (typeof mediaQuery.addEventListener === "function") {
 
 for (const button of document.querySelectorAll("[data-theme-toggle]")) {
   button.addEventListener("click", () => {
-    const current = localStorage.getItem(THEME_KEY) || document.documentElement.dataset.themePreference || "dark";
-    const nextIndex = (THEME_VALUES.indexOf(current) + 1) % THEME_VALUES.length;
-    const nextTheme = THEME_VALUES[nextIndex];
-    localStorage.setItem(THEME_KEY, nextTheme);
-    applyTheme(nextTheme);
+    cycleTheme();
   });
 }
 
@@ -1185,17 +1305,30 @@ document.addEventListener("keydown", (event) => {
     shareDialog,
     noteDialog,
     notePreviewDialog,
+    commandPalette,
   ].filter((element) => element && element.getAttribute("data-open") === "true");
-  if (openDialogs.length === 0) {
+  if (openDialogs.length > 0) {
+    setHistoryOpen(false);
+    setStickerDrawerOpen(false);
+    setBookmarkDialogOpen(false);
+    setTagsDialogOpen(false);
+    setShareDialogOpen(false);
+    setNoteDialogOpen(false);
+    setNotePreviewDialogOpen(false);
+    setCommandPaletteOpen(false);
     return;
   }
-  setHistoryOpen(false);
-  setStickerDrawerOpen(false);
-  setBookmarkDialogOpen(false);
-  setTagsDialogOpen(false);
-  setShareDialogOpen(false);
-  setNoteDialogOpen(false);
-  setNotePreviewDialogOpen(false);
+  if (document.body.classList.contains("sheet-open")) {
+    publishWorkbench?.closeSheet();
+    return;
+  }
+  if (document.body.classList.contains("fullscreen-mode")) {
+    setFullscreenMode(false);
+    return;
+  }
+  if (document.body.classList.contains("quiet-mode")) {
+    setQuietMode(false);
+  }
 });
 
 registerCodeMirrorModes();
@@ -1253,19 +1386,27 @@ async function copyTextToClipboard(value) {
 }
 
 for (const button of document.querySelectorAll("[data-copy]")) {
+  copyButtonDefaultLabel(button);
   button.addEventListener("click", async () => {
     const value = button.getAttribute("data-copy");
     if (!value) {
       return;
     }
-    const original = button.textContent;
+    const defaultLabel = copyButtonDefaultLabel(button);
     const copied = await copyTextToClipboard(value);
-    button.textContent = copied
+    setCopyButtonLabel(button, copied
       ? (UI_MESSAGES.copied || "Copied")
-      : (UI_MESSAGES.copyFailed || "Copy failed");
+      : (UI_MESSAGES.copyFailed || "Copy failed"));
     button.classList.toggle("is-copy-error", !copied);
+    if (copied) {
+      showCopyFeedback(button.closest("[data-share-dialog]"));
+      showCopyFeedback(button.closest("[data-copy-feedback-scope]"));
+      showToast(UI_MESSAGES.copiedState || UI_MESSAGES.copied || "Copied");
+    } else {
+      showToast(UI_MESSAGES.copyFailed || "Copy failed");
+    }
     setTimeout(() => {
-      button.textContent = original;
+      setCopyButtonLabel(button, defaultLabel);
       button.classList.remove("is-copy-error");
     }, 1400);
   });
@@ -1472,6 +1613,12 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
     }
   }
 
+  function refreshEditorLayout() {
+    if (editor && typeof editor.refresh === "function") {
+      window.requestAnimationFrame(() => editor.refresh());
+    }
+  }
+
   async function updatePreview(requestId, content) {
     if (requestId !== previewRequestId) return;
     if (isEncryptedContext()) {
@@ -1530,6 +1677,7 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
     for (const button of previewButtons) {
       button.hidden = false;
       button.disabled = !available;
+      button.setAttribute("aria-pressed", available && !previewPanel.hidden ? "true" : "false");
       button.title = available
         ? (UI_MESSAGES.previewToggleTitle || "Toggle markdown preview")
         : (UI_MESSAGES.previewUnavailableTitle || "Switch Mode or Syntax to Markdown to preview");
@@ -1537,7 +1685,10 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
     if (!available) {
       if (!previewPanel.hidden) {
         previewPanel.hidden = true;
-        for (const button of previewButtons) button.classList.remove("is-active");
+        for (const button of previewButtons) {
+          button.classList.remove("is-active");
+          button.setAttribute("aria-pressed", "false");
+        }
       }
       cancelPreviewWork();
     }
@@ -1550,7 +1701,11 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
       if (button.disabled) return;
       const isHidden = previewPanel.hidden;
       previewPanel.hidden = !isHidden;
-      button.classList.toggle("is-active", isHidden);
+      for (const other of previewButtons) {
+        other.classList.toggle("is-active", isHidden);
+        other.setAttribute("aria-pressed", isHidden ? "true" : "false");
+      }
+      refreshEditorLayout();
       if (isHidden) {
         schedulePreview(0);
       } else {
@@ -1583,7 +1738,16 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
       schedulePreview(0);
     }
   });
+  const mobileViewport = typeof window.matchMedia === "function"
+    && window.matchMedia("(max-width: 760px)").matches;
+  if (mobileViewport && previewPanel.classList.contains("pane-prev")) {
+    previewPanel.hidden = true;
+    refreshEditorLayout();
+  }
   updatePreviewAvailability();
+  if (!previewPanel.hidden && isMarkdownContext()) {
+    schedulePreview(0);
+  }
 }
 
 const pygmentsThemeSelect = document.querySelector("[data-pygments-theme-select]");
@@ -1659,6 +1823,740 @@ document.addEventListener("change", (event) => {
       window.alert(UI_MESSAGES.taskUpdateError || "Could not update the task. Try again.");
     });
 });
+
+// --- B.2 workbench interactions --------------------------------------------
+let toastTimer = null;
+let commandActiveIndex = -1;
+const PUBLISH_PANEL_KEY = "publishPanel";
+
+function isTypingTarget(target) {
+  if (!target || !target.tagName) {
+    return false;
+  }
+  const tag = target.tagName.toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") {
+    return true;
+  }
+  return Boolean(target.isContentEditable);
+}
+
+function showToast(message) {
+  const toast = document.querySelector("[data-toast]");
+  if (!toast) {
+    return;
+  }
+  toast.textContent = message || "";
+  if (!message) {
+    return;
+  }
+  toast.classList.add("is-on");
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toast.classList.remove("is-on"), 2200);
+}
+
+function dispatchFieldChange(field) {
+  if (!field || typeof field.dispatchEvent !== "function") {
+    return;
+  }
+  let event = null;
+  try {
+    event = new Event("change", { bubbles: true });
+  } catch {
+    if (typeof document.createEvent === "function") {
+      event = document.createEvent("Event");
+      event.initEvent("change", true, true);
+    }
+  }
+  if (event) {
+    field.dispatchEvent(event);
+  }
+}
+
+function initializeModLabels() {
+  const nav = typeof navigator !== "undefined" ? navigator : {};
+  const platform = (nav.userAgentData && nav.userAgentData.platform) || nav.platform || nav.userAgent || "";
+  const isMac = /mac|iphone|ipad|ipod/i.test(String(platform));
+  const modLabel = isMac ? "⌘" : "Ctrl";
+  for (const node of document.querySelectorAll("[data-mod]")) {
+    node.textContent = modLabel;
+  }
+  for (const node of document.querySelectorAll("[data-keyshortcut]")) {
+    const raw = node.getAttribute("data-keyshortcut") || "";
+    if (raw.indexOf("Mod+") === 0) {
+      node.setAttribute("data-keyshortcut", `${modLabel}+${raw.slice(4)}`);
+    }
+  }
+}
+
+function updateStatusCounts(content) {
+  const linesNode = document.querySelector("[data-status-lines]");
+  const charsNode = document.querySelector("[data-status-chars]");
+  const text = String(content || "");
+  const lineCount = text ? text.split("\n").length : 0;
+  if (linesNode) {
+    linesNode.textContent = formatMessage(UI_MESSAGES.linesCount || "Lines: {count}", { count: lineCount });
+  }
+  if (charsNode) {
+    charsNode.textContent = formatMessage(UI_MESSAGES.charsCount || "Chars: {count}", { count: text.length });
+  }
+}
+
+function initializeEditorStatus(form) {
+  const textarea = form.querySelector(".editor-source");
+  if (!textarea) {
+    return;
+  }
+  const editor = form._rivuletEditor || null;
+  const refresh = () => {
+    updateStatusCounts(readEditorValue(form, textarea));
+  };
+  if (editor && typeof editor.on === "function") {
+    editor.on("change", refresh);
+  } else {
+    textarea.addEventListener("input", refresh);
+  }
+
+  const modeField = getAssociatedField(form, "mode");
+  const syntaxField = getAssociatedField(form, "syntax");
+  const refreshSyntaxLabels = () => {
+    updateStatusSyntax(syntaxField);
+    const inline = document.querySelector("[data-status-syntax-inline]");
+    if (inline && modeField) {
+      const options = modeField.options;
+      const selected = options && typeof modeField.selectedIndex === "number" ? options[modeField.selectedIndex] : null;
+      const shortLabel = selected && selected.getAttribute ? selected.getAttribute("data-short-label") : "";
+      inline.textContent = shortLabel || modeField.value || "auto";
+    }
+  };
+  modeField?.addEventListener("change", refreshSyntaxLabels);
+  syntaxField?.addEventListener("change", refreshSyntaxLabels);
+}
+
+function initializeDirtyIndicator(form) {
+  const indicator = document.querySelector("[data-dirty-indicator]");
+  if (!indicator) {
+    return;
+  }
+  const fields = [];
+  for (const field of document.querySelectorAll("input, select, textarea")) {
+    const associated = field.form === form;
+    const contained = typeof form.contains === "function" && form.contains(field);
+    if (!associated && !contained) {
+      continue;
+    }
+    if (field.type === "hidden" || field.type === "submit" || field.type === "button") {
+      continue;
+    }
+    fields.push(field);
+  }
+  const textarea = form.querySelector(".editor-source");
+  const snapshot = () => {
+    const values = fields.map((field) => {
+      if (field.type === "checkbox" || field.type === "radio") {
+        return field.checked ? "1" : "0";
+      }
+      return String(field.value ?? "");
+    });
+    if (textarea) {
+      values.push(readEditorValue(form, textarea));
+    }
+    return values.join("\u0000");
+  };
+  let cleanState = snapshot();
+  const update = () => {
+    const dirty = snapshot() !== cleanState;
+    indicator.textContent = dirty
+      ? (indicator.getAttribute("data-dirty-text") || UI_MESSAGES.editorDirty || "unsaved changes")
+      : (indicator.getAttribute("data-clean-text") || UI_MESSAGES.editorClean || "no changes");
+  };
+  const editor = form._rivuletEditor || null;
+  if (editor && typeof editor.on === "function") {
+    editor.on("change", update);
+  }
+  textarea?.addEventListener("input", update);
+  for (const field of fields) {
+    field.addEventListener("input", update);
+    field.addEventListener("change", update);
+  }
+  form.addEventListener("reset", () => {
+    window.setTimeout(() => {
+      cleanState = snapshot();
+      update();
+    }, 0);
+  });
+}
+
+function initializePublishWorkbench(form) {
+  const mobileQuery = window.matchMedia("(max-width: 760px)");
+  const panelToggles = [...document.querySelectorAll("[data-panel-toggle]")];
+  const sheetClose = document.querySelector("[data-sheet-close]");
+  let sheetOpen = false;
+
+  const isMobile = () => Boolean(mobileQuery.matches);
+
+  const syncPanelState = () => {
+    const collapsed = form.classList.contains("is-collapsed");
+    const expanded = isMobile() ? sheetOpen : !collapsed;
+    for (const toggle of panelToggles) {
+      toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+    }
+    document.body.classList.toggle("sheet-open", isMobile() && sheetOpen);
+  };
+
+  const closeSheet = () => {
+    sheetOpen = false;
+    document.body.classList.remove("sheet-open");
+    syncPanelState();
+  };
+
+  const togglePanel = () => {
+    if (isMobile()) {
+      sheetOpen = !sheetOpen;
+      syncPanelState();
+      return;
+    }
+    const nextCollapsed = !form.classList.contains("is-collapsed");
+    form.classList.toggle("is-collapsed", nextCollapsed);
+    try {
+      localStorage.setItem(PUBLISH_PANEL_KEY, nextCollapsed ? "collapsed" : "expanded");
+    } catch {
+      // Storage may be unavailable in private mode.
+    }
+    syncPanelState();
+  };
+
+  if (!isMobile()) {
+    try {
+      if (localStorage.getItem(PUBLISH_PANEL_KEY) !== "expanded") {
+        form.classList.add("is-collapsed");
+      }
+    } catch {
+      form.classList.add("is-collapsed");
+    }
+  }
+  syncPanelState();
+
+  for (const toggle of panelToggles) {
+    toggle.addEventListener("click", () => togglePanel());
+  }
+  sheetClose?.addEventListener("click", () => closeSheet());
+  if (typeof mobileQuery.addEventListener === "function") {
+    mobileQuery.addEventListener("change", () => {
+      if (!isMobile()) {
+        sheetOpen = false;
+        document.body.classList.remove("sheet-open");
+      }
+      syncPanelState();
+    });
+  }
+
+  const titleInput = form.querySelector('input[name="title"]');
+  const tagsInput = form.querySelector('input[name="tags"]');
+  const modeField = getAssociatedField(form, "mode");
+  const syntaxField = getAssociatedField(form, "syntax");
+  const visibilityRadios = [...form.querySelectorAll('input[name="visibility"]')];
+  const expiresField = getAssociatedField(form, "expires");
+  const burnToggle = form.querySelector("[data-burn-toggle]");
+  const encryptToggle = form.querySelector("[data-encrypt-toggle]");
+  const modeButtons = [...form.querySelectorAll("[data-mode-option]")];
+  const filenameNode = form.querySelector("[data-filename]");
+  const quickType = document.querySelector("[data-quickbar-type]");
+  const mobileLabel = document.querySelector("[data-mobile-panel-label]");
+  const visibilityNode = document.querySelector("[data-quickbar-visibility]");
+  const expiresNode = document.querySelector("[data-quickbar-expires]");
+  const encryptNode = document.querySelector("[data-quickbar-encrypt]");
+  const tagsNode = document.querySelector("[data-quickbar-tags]");
+  const publishNote = document.querySelector("[data-publish-note]");
+  const syntaxHint = document.querySelector("[data-syntax-hint]");
+
+  const selectedOption = (select) => {
+    if (!select || !select.options || typeof select.selectedIndex !== "number") {
+      return null;
+    }
+    return select.options[select.selectedIndex] || null;
+  };
+  const optionLabel = (select, fallback) => {
+    const option = selectedOption(select);
+    const short = option && option.getAttribute ? option.getAttribute("data-short-label") : "";
+    return short || (option && option.textContent ? option.textContent.trim() : "") || fallback || "";
+  };
+
+  const updateModeButtons = () => {
+    const value = modeField?.value || "auto";
+    for (const button of modeButtons) {
+      const on = button.getAttribute("data-mode-option") === value;
+      button.classList.toggle("is-on", on);
+      button.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  };
+
+  const syncVisibilityRows = () => {
+    for (const radio of visibilityRadios) {
+      const row = radio.closest(".radio-row");
+      if (row) {
+        row.classList.toggle("is-on", radio.checked);
+      }
+    }
+  };
+
+  const updateQuickbar = () => {
+    const modeValue = modeField?.value || "auto";
+    const activeModeButton = modeButtons.find((button) => button.getAttribute("data-mode-option") === modeValue);
+    const modeLabel = activeModeButton ? activeModeButton.textContent.trim() : optionLabel(modeField, modeValue);
+    if (quickType) {
+      quickType.textContent = modeLabel;
+    }
+    if (mobileLabel) {
+      const template = UI_MESSAGES.publishMobileLabel || UI_MESSAGES.publishPanel || "Publication · {type}";
+      mobileLabel.textContent = formatMessage(template, { type: optionLabel(modeField, modeLabel) || modeLabel });
+    }
+    const selectedVisibility = visibilityRadios.find((radio) => radio.checked);
+    const visibilityLabel = selectedVisibility
+      ? (selectedVisibility.getAttribute("data-short-label") || selectedVisibility.value || "")
+      : "";
+    if (visibilityNode) {
+      visibilityNode.textContent = visibilityLabel;
+    }
+    if (expiresNode && expiresField) {
+      const expiresValue = expiresField.value || "never";
+      expiresNode.textContent = expiresValue === "never"
+        ? (UI_MESSAGES.chipNever || "never")
+        : optionLabel(expiresField, expiresValue);
+    }
+    if (encryptNode) {
+      encryptNode.textContent = encryptToggle?.checked
+        ? (UI_MESSAGES.chipEncrypted || "encrypted")
+        : (UI_MESSAGES.chipNoEncryption || "no encryption");
+    }
+    if (tagsNode) {
+      const tagsValue = tagsInput ? tagsInput.value.trim() : "";
+      tagsNode.textContent = tagsValue || UI_MESSAGES.chipNoTags || "no tags";
+    }
+    if (filenameNode) {
+      const titleValue = titleInput ? titleInput.value.trim() : "";
+      const base = titleValue || UI_MESSAGES.fileUntitled || "untitled";
+      const mode = modeField?.value || "auto";
+      const syntax = syntaxField?.value || "auto";
+      const ext = (mode === "markdown" || syntax === "markdown") ? "md" : (mode === "link" ? "url" : "txt");
+      filenameNode.textContent = `${base}.${ext}`;
+    }
+    if (publishNote && selectedVisibility) {
+      const footerTemplate = publishNote.getAttribute("data-publish-footer") === "user"
+        ? UI_MESSAGES.publishFooterUser
+        : UI_MESSAGES.publishFooterGuest;
+      if (footerTemplate) {
+        publishNote.textContent = formatMessage(footerTemplate, { visibility: visibilityLabel });
+      }
+    }
+    if (syntaxHint && syntaxField) {
+      syntaxHint.textContent = syntaxField.value === "auto"
+        ? (UI_MESSAGES.syntaxAuto || "detected automatically")
+        : (UI_MESSAGES.syntaxManual || "selected manually");
+    }
+  };
+
+  for (const button of modeButtons) {
+    button.addEventListener("click", () => {
+      const value = button.getAttribute("data-mode-option");
+      if (!modeField || !value) {
+        return;
+      }
+      if (modeField.value !== value) {
+        modeField.value = value;
+        dispatchFieldChange(modeField);
+      }
+      updateModeButtons();
+      updateQuickbar();
+    });
+  }
+
+  if (expiresField && expiresField.value !== "burn") {
+    expiresField.dataset.previousExpires = expiresField.value || "never";
+  }
+  burnToggle?.addEventListener("change", () => {
+    if (!expiresField) {
+      return;
+    }
+    if (burnToggle.checked) {
+      if (expiresField.value !== "burn") {
+        if (expiresField.value) {
+          expiresField.dataset.previousExpires = expiresField.value;
+        }
+        expiresField.value = "burn";
+        dispatchFieldChange(expiresField);
+      }
+    } else if (expiresField.value === "burn") {
+      expiresField.value = expiresField.dataset.previousExpires || "never";
+      dispatchFieldChange(expiresField);
+    }
+    updateQuickbar();
+  });
+  expiresField?.addEventListener("change", () => {
+    if (!burnToggle) {
+      return;
+    }
+    const isBurn = expiresField.value === "burn";
+    if (burnToggle.checked !== isBurn) {
+      burnToggle.checked = isBurn;
+    }
+    if (!isBurn) {
+      expiresField.dataset.previousExpires = expiresField.value || "never";
+    }
+    updateQuickbar();
+  });
+
+  form.addEventListener("change", () => {
+    updateModeButtons();
+    syncVisibilityRows();
+    updateQuickbar();
+  });
+  form.addEventListener("input", updateQuickbar);
+  titleInput?.addEventListener("input", updateQuickbar);
+  tagsInput?.addEventListener("input", updateQuickbar);
+  encryptToggle?.addEventListener("change", updateQuickbar);
+  modeField?.addEventListener("change", () => {
+    updateModeButtons();
+    updateQuickbar();
+  });
+  syntaxField?.addEventListener("change", updateQuickbar);
+
+  updateModeButtons();
+  syncVisibilityRows();
+  updateQuickbar();
+
+  publishWorkbench = {
+    togglePanel,
+    closeSheet,
+    isMobile,
+  };
+}
+
+function setFullscreenMode(isOn) {
+  const active = Boolean(isOn);
+  document.body.classList.toggle("fullscreen-mode", active);
+  for (const button of document.querySelectorAll("[data-fullscreen-toggle]")) {
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+}
+
+function toggleFullscreen() {
+  setFullscreenMode(!document.body.classList.contains("fullscreen-mode"));
+}
+
+function setQuietMode(isOn) {
+  const active = Boolean(isOn);
+  document.body.classList.toggle("quiet-mode", active);
+  for (const button of document.querySelectorAll("[data-quiet-toggle]")) {
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+}
+
+function toggleQuietMode() {
+  setQuietMode(!document.body.classList.contains("quiet-mode"));
+}
+
+function getCommandItems() {
+  if (!commandPalette) {
+    return [];
+  }
+  return [...commandPalette.querySelectorAll("[data-command-item]")];
+}
+
+function getVisibleCommandItems() {
+  return getCommandItems().filter((item) => !item.hidden);
+}
+
+function setCommandActive(index) {
+  const items = getVisibleCommandItems();
+  for (const item of getCommandItems()) {
+    item.classList.remove("is-active");
+  }
+  if (items.length === 0) {
+    commandActiveIndex = -1;
+    return;
+  }
+  const safeIndex = ((index % items.length) + items.length) % items.length;
+  commandActiveIndex = safeIndex;
+  const active = items[safeIndex];
+  active.classList.add("is-active");
+  if (typeof active.scrollIntoView === "function") {
+    active.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function filterCommandPalette() {
+  if (!commandPalette) {
+    return;
+  }
+  const input = commandPalette.querySelector("[data-command-input]");
+  const query = input ? String(input.value || "").trim().toLowerCase() : "";
+  let visibleCount = 0;
+  for (const item of getCommandItems()) {
+    const unavailable = item.getAttribute("data-command-unavailable") === "true";
+    const label = String(item.getAttribute("data-command-label") || item.textContent || "").toLowerCase();
+    const show = !unavailable && (!query || label.includes(query));
+    item.hidden = !show;
+    item.classList.remove("is-active");
+    if (show) {
+      visibleCount += 1;
+    }
+  }
+  for (const group of commandPalette.querySelectorAll(".palette-group")) {
+    group.hidden = Boolean(query);
+  }
+  const empty = commandPalette.querySelector("[data-command-empty]");
+  if (empty) {
+    empty.hidden = visibleCount > 0;
+  }
+  setCommandActive(0);
+}
+
+function setCommandPaletteOpen(isOpen) {
+  if (!commandPalette) {
+    return;
+  }
+  const wasOpen = commandPalette.getAttribute("data-open") === "true";
+  setDrawerOpen(commandPalette, isOpen, "palette-open");
+  if (isOpen) {
+    const input = commandPalette.querySelector("[data-command-input]");
+    if (input) {
+      input.value = "";
+    }
+    filterCommandPalette();
+    if (input && typeof input.focus === "function") {
+      window.requestAnimationFrame(() => input.focus());
+    }
+  } else if (wasOpen) {
+    for (const item of getCommandItems()) {
+      item.classList.remove("is-active");
+    }
+    commandActiveIndex = -1;
+  }
+}
+
+function runCommandAction(action) {
+  if (action === "theme") {
+    cycleTheme();
+  } else if (action === "quiet") {
+    toggleQuietMode();
+  } else if (action === "fullscreen") {
+    toggleFullscreen();
+  } else if (action === "panel") {
+    if (publishWorkbench) {
+      publishWorkbench.togglePanel();
+    }
+  } else if (action === "share") {
+    const shareButton = document.querySelector("[data-share-open]");
+    if (shareButton) {
+      populateShareDialog(shareButton);
+      setShareDialogOpen(true);
+    }
+  }
+}
+
+function initializeCommandPalette() {
+  if (!commandPalette) {
+    return;
+  }
+  for (const button of document.querySelectorAll("[data-command-open]")) {
+    button.addEventListener("click", () => setCommandPaletteOpen(true));
+  }
+  for (const button of document.querySelectorAll("[data-command-close]")) {
+    button.addEventListener("click", () => setCommandPaletteOpen(false));
+  }
+  const input = commandPalette.querySelector("[data-command-input]");
+  input?.addEventListener("input", filterCommandPalette);
+
+  for (const item of getCommandItems()) {
+    const action = item.getAttribute("data-command-action");
+    if (action) {
+      const available = action === "theme"
+        || (action === "quiet" && Boolean(document.querySelector("[data-quiet-toggle]")))
+        || (action === "fullscreen" && Boolean(document.querySelector("[data-fullscreen-toggle]")))
+        || (action === "panel" && Boolean(document.querySelector("[data-publish-panel]")))
+        || (action === "share" && Boolean(document.querySelector("[data-share-open]")));
+      if (!available) {
+        item.hidden = true;
+        item.setAttribute("data-command-unavailable", "true");
+      }
+      item.addEventListener("click", () => {
+        if (item.getAttribute("data-command-unavailable") === "true") {
+          return;
+        }
+        setCommandPaletteOpen(false);
+        runCommandAction(action);
+      });
+    } else {
+      item.addEventListener("click", () => setCommandPaletteOpen(false));
+    }
+  }
+}
+
+for (const button of document.querySelectorAll("[data-wrap-toggle]")) {
+  button.addEventListener("click", () => {
+    const card = button.closest(".code-card");
+    const label = button.querySelector("[data-wrap-label]");
+    if (!card) {
+      return;
+    }
+    const wrapped = card.classList.toggle("is-wrap");
+    button.setAttribute("aria-pressed", wrapped ? "true" : "false");
+    if (label) {
+      label.textContent = wrapped ? (UI_MESSAGES.wrapOn || "on") : (UI_MESSAGES.wrapOff || "off");
+    }
+  });
+}
+
+for (const button of document.querySelectorAll("[data-quiet-toggle]")) {
+  button.addEventListener("click", () => toggleQuietMode());
+}
+
+for (const button of document.querySelectorAll("[data-fullscreen-toggle]")) {
+  button.addEventListener("click", () => toggleFullscreen());
+}
+
+function decodeCopyPayload(node) {
+  if (!node) {
+    return "";
+  }
+  const raw = node.textContent || "";
+  if (node.getAttribute("data-encoding") !== "base64") {
+    return raw;
+  }
+  try {
+    const binary = atob(raw.trim());
+    const bytes = new Uint8Array(binary.length);
+    for (let index = 0; index < binary.length; index += 1) {
+      bytes[index] = binary.charCodeAt(index);
+    }
+    if (typeof TextDecoder !== "undefined") {
+      return new TextDecoder().decode(bytes);
+    }
+    return binary;
+  } catch {
+    return "";
+  }
+}
+
+for (const button of document.querySelectorAll("[data-copy-source]")) {
+  copyButtonDefaultLabel(button);
+  button.addEventListener("click", async () => {
+    const encrypted = button.hasAttribute("data-copy-encrypted");
+    let value = "";
+    if (encrypted) {
+      const plainNode = document.querySelector("[data-encrypted-plain]");
+      if (plainNode && !plainNode.hidden) {
+        value = plainNode.textContent || "";
+      }
+    } else {
+      const payload = document.querySelector("[data-copy-payload]");
+      value = decodeCopyPayload(payload);
+    }
+    if (!value) {
+      showToast(UI_MESSAGES.copyUnavailable || "Decrypt the paste first to copy it");
+      return;
+    }
+    const defaultLabel = copyButtonDefaultLabel(button);
+    const copied = await copyTextToClipboard(value);
+    setCopyButtonLabel(button, copied
+      ? (UI_MESSAGES.copied || "Copied")
+      : (UI_MESSAGES.copyFailed || "Copy failed"));
+    button.classList.toggle("is-copy-error", !copied);
+    if (copied) {
+      showToast(UI_MESSAGES.copiedState || UI_MESSAGES.copied || "Copied");
+    } else {
+      showToast(UI_MESSAGES.copyFailed || "Copy failed");
+    }
+    window.setTimeout(() => {
+      setCopyButtonLabel(button, defaultLabel);
+      button.classList.remove("is-copy-error");
+    }, 1400);
+  });
+}
+
+document.addEventListener("keydown", (event) => {
+  const primary = event.ctrlKey || event.metaKey;
+  if (primary && !event.altKey && !event.shiftKey && (event.key === "k" || event.key === "K" || event.code === "KeyK")) {
+    if (commandPalette) {
+      event.preventDefault();
+      setCommandPaletteOpen(commandPalette.getAttribute("data-open") !== "true");
+    }
+    return;
+  }
+
+  const paletteOpen = Boolean(commandPalette && commandPalette.getAttribute("data-open") === "true");
+  if (paletteOpen) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (getVisibleCommandItems().length > 0) {
+        setCommandActive(commandActiveIndex + 1);
+      }
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (getVisibleCommandItems().length > 0) {
+        setCommandActive(commandActiveIndex - 1);
+      }
+      return;
+    }
+    if (event.key === "Enter") {
+      const visible = getVisibleCommandItems();
+      const active = visible[commandActiveIndex] || visible[0];
+      if (active) {
+        event.preventDefault();
+        active.click();
+      }
+      return;
+    }
+  }
+
+  if (primary && !event.altKey && !event.shiftKey && (event.key === "." || event.code === "Period")) {
+    if (publishWorkbench) {
+      event.preventDefault();
+      publishWorkbench.togglePanel();
+    }
+    return;
+  }
+
+  if (primary && !event.altKey && !event.shiftKey && event.key === "Enter") {
+    const publishForm = document.querySelector("[data-publish-work]");
+    if (publishForm && typeof publishForm.requestSubmit === "function") {
+      event.preventDefault();
+      publishForm.requestSubmit();
+    }
+    return;
+  }
+
+  if (!primary && !event.altKey && (event.key === "f" || event.key === "F") && !isTypingTarget(event.target)) {
+    if (document.querySelector("[data-fullscreen-toggle]")) {
+      event.preventDefault();
+      toggleFullscreen();
+    } else if (document.querySelector("[data-quiet-toggle]")) {
+      event.preventDefault();
+      toggleQuietMode();
+    }
+  }
+});
+
+const docCard = document.querySelector(".doc-card");
+if (docCard) {
+  const viewTitle = document.querySelector(".view-head h1");
+  const firstHeading = docCard.querySelector(".markdown-body h1");
+  if (viewTitle && firstHeading && viewTitle.textContent.trim() === firstHeading.textContent.trim()) {
+    firstHeading.classList.add("is-title-duplicate");
+  }
+}
+
+initializeModLabels();
+for (const form of forms) {
+  initializeEditorStatus(form);
+  initializeDirtyIndicator(form);
+  if (form.hasAttribute("data-publish-work")) {
+    initializePublishWorkbench(form);
+  }
+}
+initializeCommandPalette();
 
 // --- Zero-knowledge encrypted pastes ---------------------------------------
 const ENCRYPTION_UI_MESSAGES = typeof UI_MESSAGES !== "undefined" ? UI_MESSAGES : ((typeof window !== "undefined" && window.RIVULET_UI) || {});
