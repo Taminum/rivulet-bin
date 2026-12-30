@@ -7,8 +7,8 @@ from sqlalchemy import select
 from app.database import SessionLocal
 from app.models import Paste, PasteRevision
 from app.revision_metrics import collect_revision_metrics
-from tests.access_utils import csrf_for, get_paste_row, new_client
-from tests.helpers import extract_csrf_token, publish_paste
+from tests.access_utils import csrf_for, get_paste_row
+from tests.helpers import publish_paste
 from tests.session_helpers import edit_key_from_success
 
 

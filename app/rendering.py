@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from html import escape
 
-import bleach
 import markdown
+import nh3
 from markupsafe import Markup
 from pygments import highlight
 from pygments.formatters import HtmlFormatter
@@ -18,7 +18,7 @@ from pygments.util import ClassNotFound
 from app.task_lists import (
     inject_task_tokens,
     render_task_tokens,
-    toggle_task_item,
+    toggle_task_item as toggle_task_item,
 )
 from app.urls import normalize_external_url
 
@@ -47,11 +47,22 @@ PYGMENTS_THEMES = (DEFAULT_PYGMENTS_THEME,) + tuple(
     name for name in _PYGMENTS_THEME_CANDIDATES if name in _AVAILABLE_STYLES
 )
 
-MARKDOWN_TAGS = bleach.sanitizer.ALLOWED_TAGS.union(
+MARKDOWN_TAGS = frozenset(
     {
+        "a",
+        "abbr",
+        "acronym",
+        "b",
+        "blockquote",
+        "code",
+        "em",
+        "i",
+        "li",
+        "ol",
+        "strong",
+        "ul",
         "p",
         "pre",
-        "code",
         "h1",
         "h2",
         "h3",
@@ -69,10 +80,11 @@ MARKDOWN_TAGS = bleach.sanitizer.ALLOWED_TAGS.union(
 )
 
 MARKDOWN_ATTRIBUTES = {
-    **bleach.sanitizer.ALLOWED_ATTRIBUTES,
-    "a": ["href", "title", "rel", "target"],
-    "th": ["align"],
-    "td": ["align"],
+    "a": {"href", "title", "rel", "target"},
+    "abbr": {"title"},
+    "acronym": {"title"},
+    "th": {"align"},
+    "td": {"align"},
 }
 
 
@@ -137,12 +149,12 @@ def render_markdown(content: str) -> Markup:
         ],
         output_format="html5",
     )
-    cleaned = bleach.clean(
+    cleaned = nh3.clean(
         rendered,
         tags=MARKDOWN_TAGS,
         attributes=MARKDOWN_ATTRIBUTES,
-        protocols={"http", "https", "mailto"},
-        strip=True,
+        url_schemes={"http", "https", "mailto"},
+        link_rel=None,
     )
     cleaned = render_task_tokens(cleaned, task_nonce)
     return Markup(cleaned)
@@ -165,7 +177,7 @@ def render_code_lines(content: str, syntax: str, style: str = DEFAULT_PYGMENTS_T
         CodeLine(
             number=index,
             html=Markup(
-                bleach.clean(line, tags={"span", "code"}, attributes={"span": ["class"]}, strip=True) or " "
+                nh3.clean(line, tags={"span", "code"}, attributes={"span": {"class"}}, link_rel=None) or " "
             ),
         )
         for index, line in enumerate(highlighted_lines, start=1)
@@ -177,7 +189,7 @@ def render_preview_html(content: str, syntax: str) -> Markup:
     formatter = HtmlFormatter(nowrap=True)
     highlighted = highlight(content or " ", lexer, formatter)
     return Markup(
-        bleach.clean(highlighted, tags={"span", "code"}, attributes={"span": ["class"]}, strip=True) or " "
+        nh3.clean(highlighted, tags={"span", "code"}, attributes={"span": {"class"}}, link_rel=None) or " "
     )
 
 

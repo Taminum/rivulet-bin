@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.models import Bookmark, Note, Paste, User
-from tests.access_utils import csrf_for, register_user
+from tests.access_utils import register_user
 from tests.helpers import extract_csrf_token
 
 APP_JS = Path(__file__).resolve().parent.parent / "app" / "static" / "app.js"

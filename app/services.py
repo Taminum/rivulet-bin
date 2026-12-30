@@ -1,31 +1,25 @@
 from __future__ import annotations
 
-import base64
 import calendar
 import hashlib
-import hmac
-import html as html_module
-import http.client
-import ipaddress
-import json
 import logging
 import re
 import secrets
-import socket
-import ssl
-import threading
 import time
-from concurrent.futures import (
-    ThreadPoolExecutor,
-    TimeoutError as FutureTimeoutError,
-)
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import urlencode, urlparse
 
-from app.auth import (
-    AUTH_COOKIE_NAME,
-    SESSION_TTL_SECONDS,
-    create_session_token,
-    read_session_token,
-)
+from fastapi import HTTPException, Request, status
+from fastapi.responses import HTMLResponse
+from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
+from sqlalchemy import and_, delete, event, false, func, not_, or_, select, true, update
+from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm import Session, joinedload
+
 from app.access import (
     DEFAULT_VISIBILITY,
     active_paste_conditions,
@@ -38,16 +32,13 @@ from app.access import (
     is_paste_expired,
     is_privileged_reader,
     is_time_expired,
-    is_view_limited,
     normalize_visibility,
     paste_visibility,
     remaining_views,
 )
-from app.config import HOST_HEADER_RE, Settings, get_settings
+from app.config import Settings
 from app.database import engine as _database_engine
 from app.i18n import (
-    SUPPORTED_LANGUAGES,
-    SUPPORTED_THEME_PREFERENCES,
     calendar_label,
     calendar_weekdays,
     client_messages,
@@ -61,6 +52,10 @@ from app.i18n import (
     translate,
     visibility_options as translated_visibility_options,
 )
+from app.lifecycle import (
+    delete_paste_with_links as _delete_paste_with_links,
+    should_delete_expired_paste as _should_delete_expired_paste,
+)
 from app.models import (
     Bookmark,
     Note,
@@ -68,95 +63,75 @@ from app.models import (
     PasteCollaborator,
     PasteLink,
     PasteRevision,
-    Sticker,
     User,
 )
+from app.paths import STATIC_DIRECTORY, TEMPLATES_DIRECTORY
 from app.rendering import (
     DEFAULT_PYGMENTS_THEME,
     PYGMENTS_THEMES,
-    extract_wiki_links,
-    generate_edit_key,
-    generate_slug,
     normalize_pygments_theme,
     normalize_slug,
     pygments_theme_css,
     render_code_lines,
     render_markdown,
     render_preview_html,
-    validate_slug,
 )
-from app.syntaxes import SYNTAX_VALUES
-from app.task_lists import apply_task_editability, parse_task_items
+from app.security import (
+    LANGUAGE_COOKIE_NAME,
+    THEME_COOKIE_NAME,
+    as_utc as _as_utc,
+    current_user as _current_user,
+    public_url as _public_url,
+    read_history_cookie as _read_history_cookie,
+)
+from app.syntaxes import VALID_MODE_VALUES, VALID_SYNTAX_VALUES
+from app.tags import (
+    bookmark_tags as _bookmark_tags,
+    deserialize_tags as _deserialize_tags,
+    format_tags_input as _format_tags_input,
+    normalize_tag as _normalize_tag,
+    note_tags as _note_tags,
+    paste_tags as _paste_tags,
+)
+from app.task_lists import parse_task_items
 from app.urls import normalize_external_url
 from app.validation import (
     ValidationIssue,
     detect_syntax,
 )
-from collections import (
-    Counter,
-    defaultdict,
-)
-from dataclasses import dataclass
-from functools import lru_cache
-from datetime import (
-    date,
-    datetime,
-    timedelta,
-    timezone,
-)
-from fastapi import (
-    HTTPException,
-    Request,
-    status,
-)
-from fastapi.responses import (
-    HTMLResponse,
-    RedirectResponse,
-    Response,
-)
-from fastapi.templating import Jinja2Templates
-from html.parser import HTMLParser
-from pathlib import Path
-from markupsafe import (
-    Markup,
-    escape,
-)
-from sqlalchemy import and_, delete, event, false, func, not_, or_, select, true, update
-from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlalchemy.orm import (
-    Session,
-    joinedload,
-    selectinload,
-)
-from urllib.parse import (
-    urlencode,
-    urljoin,
-    urlparse,
-)
 
 logger = logging.getLogger(__name__)
 
-
-templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
-
-MODE_OPTIONS = [
-    ("auto", "Auto"),
-    ("code", "Code / notes"),
-    ("markdown", "Markdown"),
-    ("link", "Short link"),
-]
-
-VALID_SYNTAX_VALUES = set(SYNTAX_VALUES)
-
-VALID_MODE_VALUES = {value for value, _ in MODE_OPTIONS}
-
-HISTORY_COOKIE_NAME = "rivulet_history"
-
-HISTORY_LIMIT = 20
+templates = Jinja2Templates(directory=str(TEMPLATES_DIRECTORY))
 
 PROFILE_PAGE_SIZE = 24
 
-STATIC_DIRECTORY = Path(__file__).resolve().parent / "static"
+USERNAME_RE = re.compile(r"^[a-z0-9_]{3,32}$")
+
+PUBLIC_SEARCH_QUERY_MAX_LENGTH = 200
+
+PUBLIC_SEARCH_RESULT_LIMIT = 50
+
+NOTE_INLINE_TOKEN_RE = re.compile(
+    r"https?://[^\s<]+|(?<![\w/])/(?:[A-Za-z0-9][\w-]*)(?:/(?:[A-Za-z0-9][\w-]*))*"
+)
+
+ACCOUNT_NOTICE_KEYS = {
+    "bookmark_created": "notice.bookmark_created",
+    "bookmark_updated": "notice.bookmark_updated",
+    "bookmark_deleted": "notice.bookmark_deleted",
+    "bookmark_tags_updated": "notice.bookmark_tags_updated",
+    "note_created": "notice.note_created",
+    "note_updated": "notice.note_updated",
+    "note_deleted": "notice.note_deleted",
+    "note_tags_updated": "notice.note_tags_updated",
+    "settings_updated": "notice.settings_updated",
+    "import_completed": "notice.import_completed",
+    "password_updated": "notice.password_updated",
+}
+
+WRITE_RETRY_ATTEMPTS = 5
+WRITE_RETRY_BASE_DELAY = 0.03
 
 
 def compute_asset_version(static_directory: Path | None = None) -> str:
@@ -187,157 +162,6 @@ def _default_asset_version() -> str:
 
 ASSET_VERSION = _default_asset_version()
 
-USERNAME_RE = re.compile(r"^[a-z0-9_]{3,32}$")
-
-LANGUAGE_COOKIE_NAME = "rivulet_lang"
-
-THEME_COOKIE_NAME = "rivulet_theme"
-
-TAG_SPLIT_RE = re.compile(r"[\s,]+")
-
-TAG_SANITIZE_RE = re.compile(r"[^\w-]+", re.UNICODE)
-
-MAX_TAGS = 8
-
-MAX_TAG_LENGTH = 32
-
-PUBLIC_SEARCH_QUERY_MAX_LENGTH = 200
-
-PUBLIC_SEARCH_RESULT_LIMIT = 50
-
-BOOKMARK_URL_LIMIT = 2048
-
-PROFILE_IMPORT_LIMIT = 25_000_000
-
-PROFILE_ARCHIVE_VERSION = 2
-
-PROFILE_SUPPORTED_ARCHIVE_VERSIONS = (1, 2)
-
-PROFILE_IMPORT_MAX_ITEMS_PER_SECTION = 1000
-
-PROFILE_IMPORT_MAX_REVISIONS_PER_PASTE = 200
-
-PROFILE_IMPORT_MAX_TOTAL_REVISIONS = 5000
-
-PROFILE_IMPORT_MAX_EXPIRE_VIEWS = 1_000_000
-
-PROFILE_EXPORT_SECTIONS = ("all", "saved", "shared", "bookmarks", "notes", "links")
-
-PROFILE_EXPORT_EXCLUDED_FIELDS = (
-    "edit_key",
-    "encryption_key",
-    "view_count",
-    "last_viewed_at",
-    "owner_id",
-    "collaborator_memberships",
-)
-
-
-@dataclass
-class ProfileImportReport:
-    imported: int = 0
-    skipped: int = 0
-    duplicates: int = 0
-    conflicts: int = 0
-
-NOTE_INLINE_TOKEN_RE = re.compile(
-    r"https?://[^\s<]+|(?<![\w/])/(?:[A-Za-z0-9][\w-]*)(?:/(?:[A-Za-z0-9][\w-]*))*"
-)
-
-ACCOUNT_NOTICE_KEYS = {
-    "bookmark_created": "notice.bookmark_created",
-    "bookmark_updated": "notice.bookmark_updated",
-    "bookmark_deleted": "notice.bookmark_deleted",
-    "bookmark_tags_updated": "notice.bookmark_tags_updated",
-    "note_created": "notice.note_created",
-    "note_updated": "notice.note_updated",
-    "note_deleted": "notice.note_deleted",
-    "note_tags_updated": "notice.note_tags_updated",
-    "settings_updated": "notice.settings_updated",
-    "import_completed": "notice.import_completed",
-    "password_updated": "notice.password_updated",
-}
-
-_rate_limit_store: dict[str, list[float]] = defaultdict(list)
-
-_rate_limit_windows: dict[str, float] = {}
-
-_rate_limit_checks = 0
-
-_RATE_LIMIT_PRUNE_INTERVAL = 128
-
-RATE_LIMIT_WINDOW = 60.0
-
-RATE_LIMIT_MAX = 30
-
-REVEAL_GRANT_TTL_SECONDS = 600
-
-REVEAL_COOKIE_PREFIX = "rivulet_reveal_"
-
-WRITE_RETRY_ATTEMPTS = 5
-
-WRITE_RETRY_BASE_DELAY = 0.03
-
-class CSRFError(Exception):
-    """Raised when a state-changing form fails CSRF validation."""
-
-
-def _check_rate_limit(key: str, *, limit: int = RATE_LIMIT_MAX, window: float = RATE_LIMIT_WINDOW) -> bool:
-    global _rate_limit_checks
-    now = time.time()
-    _rate_limit_windows[key] = window
-    timestamps = [t for t in _rate_limit_store.get(key, ()) if now - t < window]
-    if len(timestamps) >= limit:
-        _rate_limit_store[key] = timestamps
-        return False
-    timestamps.append(now)
-    _rate_limit_store[key] = timestamps
-    _rate_limit_checks += 1
-    if _rate_limit_checks % _RATE_LIMIT_PRUNE_INTERVAL == 0:
-        _prune_stale_rate_limits(now)
-    return True
-
-
-def _prune_stale_rate_limits(now: float | None = None) -> int:
-    reference = time.time() if now is None else now
-    removed = 0
-    for key in list(_rate_limit_store.keys()):
-        window = _rate_limit_windows.get(key, RATE_LIMIT_WINDOW)
-        timestamps = _rate_limit_store.get(key) or []
-        fresh = [t for t in timestamps if reference - t < window]
-        if not fresh:
-            _rate_limit_store.pop(key, None)
-            _rate_limit_windows.pop(key, None)
-            removed += 1
-        elif len(fresh) != len(timestamps):
-            _rate_limit_store[key] = fresh
-    for key in list(_rate_limit_windows.keys()):
-        if key not in _rate_limit_store:
-            _rate_limit_windows.pop(key, None)
-    return removed
-
-
-def _client_ip(request: Request) -> str:
-    client = request.client
-    return client.host if client is not None and client.host else "unknown"
-
-
-def _wants_json_error(request: Request) -> bool:
-    if request.url.path.startswith("/api/"):
-        return True
-    accept = request.headers.get("accept", "").lower()
-    if "application/json" in accept:
-        return True
-    content_type = request.headers.get("content-type", "").lower()
-    if content_type.startswith("application/json"):
-        return True
-    return request.headers.get("x-requested-with", "").lower() == "xmlhttprequest"
-
-
-def _assert_csrf(request: Request, form_token: str) -> None:
-    cookie_token = request.cookies.get("csrf_token", "")
-    if not cookie_token or not form_token or not hmac.compare_digest(cookie_token, form_token):
-        raise CSRFError()
 
 def _base_context(request: Request, settings: Settings, current_user: User | None = None, **extra):
     language = _resolve_language(request, current_user)
@@ -370,37 +194,6 @@ def _base_context(request: Request, settings: Settings, current_user: User | Non
         "t": t,
         **extra,
     }
-
-
-def _valid_host_header(value: str | None) -> str | None:
-    if not value:
-        return None
-    cleaned = value.strip()
-    if not HOST_HEADER_RE.fullmatch(cleaned):
-        return None
-    return cleaned
-
-
-def _public_origin(request: Request, settings: Settings | None = None) -> str:
-    resolved_settings = settings or getattr(request.state, "settings", None) or get_settings()
-    if resolved_settings.public_base_url:
-        return resolved_settings.public_base_url
-    host = _valid_host_header(request.headers.get("host"))
-    if not host:
-        return ""
-    scheme = "https" if request.url.scheme == "https" else "http"
-    return f"{scheme}://{host}"
-
-
-def _public_url(request: Request, settings: Settings | None, path: str) -> str:
-    if not path.startswith("/"):
-        path = f"/{path}"
-    origin = _public_origin(request, settings)
-    return f"{origin}{path}" if origin else path
-
-
-def _is_https_request(request: Request) -> bool:
-    return request.url.scheme == "https"
 
 
 def _render_error_page(
@@ -516,274 +309,6 @@ def _resolve_pygments_theme(current_user: User | None) -> str:
         return DEFAULT_PYGMENTS_THEME
     return normalize_pygments_theme(getattr(current_user, "pygments_theme", None))
 
-def _sync_wiki_links(session: Session, paste: Paste, content: str) -> None:
-    session.query(PasteLink).filter(PasteLink.source_paste_id == paste.id).delete()
-    for slug in extract_wiki_links(content):
-        if slug != paste.slug:
-            session.add(PasteLink(source_paste_id=paste.id, target_slug=slug))
-
-_HTML_TOKEN_RE = re.compile(r"(<[^>]*>|[^<]+)")
-_HTML_TAG_NAME_RE = re.compile(r"<\s*(/?)\s*([a-zA-Z0-9]+)")
-_WIKI_CODE_TAGS = {"code", "pre"}
-_WIKI_BLOCK_TAGS = {
-    "address",
-    "article",
-    "aside",
-    "blockquote",
-    "br",
-    "dd",
-    "div",
-    "dl",
-    "dt",
-    "figcaption",
-    "figure",
-    "footer",
-    "h1",
-    "h2",
-    "h3",
-    "h4",
-    "h5",
-    "h6",
-    "header",
-    "hr",
-    "li",
-    "main",
-    "nav",
-    "ol",
-    "p",
-    "pre",
-    "section",
-    "table",
-    "tbody",
-    "td",
-    "tfoot",
-    "th",
-    "thead",
-    "tr",
-    "ul",
-}
-_WIKI_LINK_HTML_RE = re.compile(r"^\[\[([a-zA-Z0-9_-]{3,64})(?:\|([^\]\n]+))?\]\]$")
-
-
-def _transform_wiki_links(html: str, resolver) -> str:
-    parts: list[str] = []
-    pending: str | None = None
-    code_depth = 0
-
-    def flush_pending() -> None:
-        nonlocal pending
-        if pending is not None:
-            parts.append(pending)
-            pending = None
-
-    def append_text(text: str) -> None:
-        nonlocal pending
-        index = 0
-        while index < len(text):
-            if pending is None:
-                start = text.find("[[", index)
-                if start == -1:
-                    parts.append(text[index:])
-                    return
-                if start > index:
-                    parts.append(text[index:start])
-                pending = "[["
-                index = start + 2
-                continue
-            close = text.find("]]", index)
-            newline = text.find("\n", index)
-            if newline != -1 and (close == -1 or newline < close):
-                pending += text[index:newline]
-                flush_pending()
-                index = newline
-                continue
-            if close == -1:
-                pending += text[index:]
-                if len(pending) > 1024:
-                    flush_pending()
-                return
-            pending += text[index : close + 2]
-            rendered = resolver(pending)
-            parts.append(rendered if rendered is not None else pending)
-            pending = None
-            index = close + 2
-
-    for token in _HTML_TOKEN_RE.findall(html):
-        if token.startswith("<") and token.endswith(">"):
-            tag_match = _HTML_TAG_NAME_RE.match(token)
-            if tag_match:
-                closing, tag_name = tag_match.group(1), tag_match.group(2).lower()
-                if tag_name in _WIKI_CODE_TAGS:
-                    if pending is not None:
-                        flush_pending()
-                    code_depth = max(0, code_depth + (-1 if closing else 1))
-                elif pending is not None and tag_name in _WIKI_BLOCK_TAGS:
-                    flush_pending()
-            if pending is not None:
-                pending += token
-            else:
-                parts.append(token)
-        elif code_depth > 0:
-            parts.append(token)
-        else:
-            append_text(token)
-
-    flush_pending()
-    return "".join(parts)
-
-
-_WIKI_LOOKUP_BATCH_SIZE = 400
-
-
-def _apply_wiki_links(
-    html: str,
-    session: Session,
-    current_user: User | None = None,
-    key: str | None = None,
-    *,
-    language: str = "en",
-) -> Markup:
-    if "[[" not in html:
-        return Markup(html)
-
-    slugs: set[str] = set()
-
-    def _collect_slugs(raw: str) -> None:
-        match = _WIKI_LINK_HTML_RE.match(raw)
-        if match:
-            slugs.add(match.group(1))
-        return None
-
-    _transform_wiki_links(html, _collect_slugs)
-
-    existing: set[str] = set()
-    slug_list = sorted(slugs)
-    for start in range(0, len(slug_list), _WIKI_LOOKUP_BATCH_SIZE):
-        batch = slug_list[start : start + _WIKI_LOOKUP_BATCH_SIZE]
-        candidates = session.scalars(
-            select(Paste).where(Paste.slug.in_(batch), *active_paste_conditions())
-        ).all()
-        existing.update(
-            paste.slug for paste in candidates if can_read_paste(paste, current_user, key)
-        )
-
-    missing_title = str(escape(translate(language, "wiki.not_found")))
-
-    def _resolve(raw: str) -> str | None:
-        match = _WIKI_LINK_HTML_RE.match(raw)
-        if not match:
-            return None
-        slug = match.group(1)
-        raw_label = match.group(2)
-        label_source = html_module.unescape(raw_label) if raw_label is not None else slug
-        label = html_module.escape(label_source, quote=False)
-        if slug in existing:
-            return f'<a class="wiki-link" href="/{slug}">{label}</a>'
-        return f'<span class="wiki-link-broken" title="{missing_title}">{label}</span>'
-
-    return Markup(_transform_wiki_links(html, _resolve))
-
-def _apply_task_lists(html: str, editable: bool) -> Markup:
-    return Markup(apply_task_editability(html, editable))
-
-def _paste_backlinks(
-    session: Session,
-    paste: Paste,
-    current_user: User | None = None,
-    key: str | None = None,
-) -> list[Paste]:
-    candidates = session.scalars(
-        select(Paste)
-        .join(PasteLink, PasteLink.source_paste_id == Paste.id)
-        .where(PasteLink.target_slug == paste.slug, *active_paste_conditions())
-        .order_by(Paste.updated_at.desc())
-    ).all()
-    return [
-        source for source in candidates if can_read_paste(source, current_user, key)
-    ]
-
-MAX_STICKER_LENGTH = 280
-MAX_STICKERS_PER_PASTE = 20
-
-def _parse_sticker_texts(raw: str) -> list[str]:
-    try:
-        items = json.loads(raw) if raw else []
-    except (TypeError, ValueError):
-        return []
-    if not isinstance(items, list):
-        return []
-
-    texts: list[str] = []
-    for item in items:
-        if not isinstance(item, str):
-            continue
-        cleaned = item.strip()[:MAX_STICKER_LENGTH]
-        if cleaned:
-            texts.append(cleaned)
-        if len(texts) >= MAX_STICKERS_PER_PASTE:
-            break
-    return texts
-
-def _sync_stickers(session: Session, paste: Paste, raw_stickers: str) -> None:
-    session.query(Sticker).filter(Sticker.paste_id == paste.id).delete()
-    for text in _parse_sticker_texts(raw_stickers):
-        session.add(Sticker(paste_id=paste.id, text=text))
-
-def _normalize_tag(value: str) -> str | None:
-    cleaned = TAG_SANITIZE_RE.sub("", value.strip().lstrip("#")).strip("-_").lower()
-    if not cleaned:
-        return None
-    return cleaned[:MAX_TAG_LENGTH]
-
-def _normalize_tags(value: str) -> list[str]:
-    if not value.strip():
-        return []
-
-    tags: list[str] = []
-    seen: set[str] = set()
-    for token in TAG_SPLIT_RE.split(value):
-        normalized = _normalize_tag(token)
-        if normalized is None or normalized in seen:
-            continue
-        seen.add(normalized)
-        tags.append(normalized)
-        if len(tags) >= MAX_TAGS:
-            break
-    return tags
-
-def _serialize_tags(tags: list[str]) -> str:
-    return json.dumps(tags[:MAX_TAGS], ensure_ascii=False, separators=(",", ":"))
-
-def _deserialize_tags(raw_value: str | None) -> list[str]:
-    if not raw_value:
-        return []
-
-    try:
-        parsed = json.loads(raw_value)
-    except (TypeError, ValueError):
-        return _normalize_tags(str(raw_value))
-
-    if not isinstance(parsed, list):
-        return _normalize_tags(str(raw_value))
-
-    tags: list[str] = []
-    seen: set[str] = set()
-    for item in parsed:
-        normalized = _normalize_tag(str(item))
-        if normalized is None or normalized in seen:
-            continue
-        seen.add(normalized)
-        tags.append(normalized)
-        if len(tags) >= MAX_TAGS:
-            break
-    return tags
-
-def _paste_tags(paste: Paste) -> list[str]:
-    return _deserialize_tags(getattr(paste, "tags_json", "[]"))
-
-def _format_tags_input(tags: list[str]) -> str:
-    return " ".join(f"#{tag}" for tag in tags)
-
 def _normalize_account_search(value: str | None) -> str:
     if not value:
         return ""
@@ -854,22 +379,6 @@ def _validate_editor_options(syntax: str, mode: str, language: str) -> str | Non
         return translate(language, "error.options")
     return None
 
-def _current_user(request: Request, session: Session, settings: Settings) -> User | None:
-    if getattr(request.state, "current_user_loaded", False):
-        return getattr(request.state, "current_user", None)
-
-    token = request.cookies.get(AUTH_COOKIE_NAME)
-    session_token = read_session_token(token, settings.secret_salt)
-    user = session.get(User, session_token.user_id) if session_token else None
-    if user is not None and (
-        (user.session_version or 0) != session_token.session_version
-        or not hmac.compare_digest(user.session_epoch or "", session_token.session_epoch)
-    ):
-        user = None
-    request.state.current_user = user
-    request.state.current_user_loaded = True
-    return user
-
 def _resolve_language(request: Request, current_user: User | None = None) -> str:
     if current_user is not None:
         return normalize_language(getattr(current_user, "preferred_language", None))
@@ -879,65 +388,6 @@ def _resolve_theme_preference(request: Request, current_user: User | None = None
     if current_user is not None:
         return normalize_theme_preference(getattr(current_user, "theme_preference", None))
     return normalize_theme_preference(request.cookies.get(THEME_COOKIE_NAME))
-
-def _set_preference_cookies(response: Response, user: User, request: Request) -> None:
-    secure = _is_https_request(request)
-    response.set_cookie(
-        LANGUAGE_COOKIE_NAME,
-        normalize_language(user.preferred_language),
-        max_age=60 * 60 * 24 * 365,
-        secure=secure,
-        samesite="lax",
-    )
-    response.set_cookie(
-        THEME_COOKIE_NAME,
-        normalize_theme_preference(user.theme_preference),
-        max_age=60 * 60 * 24 * 365,
-        secure=secure,
-        samesite="lax",
-    )
-
-def _set_auth_cookie(
-    response: Response,
-    user: User,
-    settings: Settings,
-    request: Request,
-    *,
-    session_version: int | None = None,
-) -> None:
-    response.set_cookie(
-        AUTH_COOKIE_NAME,
-        create_session_token(
-            user.id,
-            settings.secret_salt,
-            session_version=(user.session_version or 0) if session_version is None else session_version,
-            session_epoch=user.session_epoch,
-        ),
-        max_age=SESSION_TTL_SECONDS,
-        httponly=True,
-        secure=_is_https_request(request),
-        samesite="lax",
-    )
-
-
-def _bump_session_version(session: Session, user_id: int) -> int:
-    new_version = session.scalar(
-        update(User)
-        .where(User.id == user_id)
-        .values(session_version=func.coalesce(User.session_version, 0) + 1)
-        .returning(User.session_version)
-    )
-    session.commit()
-    return int(new_version or 0)
-
-
-def _clear_auth_cookie(response: Response, request: Request) -> None:
-    response.delete_cookie(
-        AUTH_COOKIE_NAME,
-        httponly=True,
-        secure=_is_https_request(request),
-        samesite="lax",
-    )
 
 def _normalize_username(value: str) -> str:
     return value.strip().lower()
@@ -1292,7 +742,10 @@ def _render_account_page(
     status_code: int = status.HTTP_200_OK,
 ) -> HTMLResponse:
     language = _resolve_language(request, current_user)
-    tr = lambda key, **kwargs: translate(language, key, **kwargs)
+
+    def tr(key: str, **kwargs: object) -> str:
+        return translate(language, key, **kwargs)
+
     normalized_tab = _normalize_account_tab(active_tab)
     normalized_tag = _normalize_tag(active_tag or "")
     normalized_search = _normalize_account_search(active_search)
@@ -1640,765 +1093,6 @@ def _note_form_state_from_model(note: Note | None) -> dict[str, str]:
         tags=_note_tags(note),
     )
 
-def _normalize_profile_transfer_section(value: str | None) -> str | None:
-    candidate = (value or "").strip().lower()
-    return candidate if candidate in PROFILE_EXPORT_SECTIONS else None
-
-def _serialize_datetime(value: datetime | None) -> str | None:
-    if value is None:
-        return None
-    return value.isoformat()
-
-def _parse_archive_datetime(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value.strip():
-        return None
-    try:
-        parsed = datetime.fromisoformat(value.strip())
-    except ValueError:
-        return None
-    try:
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
-        return parsed.astimezone(timezone.utc)
-    except (ValueError, OverflowError):
-        return None
-
-def _is_int_value(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-def _parse_optional_text(value: object, *, max_length: int | None = None) -> tuple[bool, str | None]:
-    if value is None:
-        return True, None
-    if not isinstance(value, str):
-        return False, None
-    cleaned = value.strip()
-    if max_length is not None:
-        cleaned = cleaned[:max_length]
-    return True, cleaned or None
-
-def _parse_required_text(value: object) -> tuple[bool, str]:
-    if not isinstance(value, str):
-        return False, ""
-    return True, value
-
-def _parse_import_tags(value: object) -> tuple[bool, list[str]]:
-    if value is None:
-        return True, []
-    if isinstance(value, str):
-        return True, _normalize_tags(value)
-    if isinstance(value, list) and all(isinstance(item, str) for item in value):
-        return True, _normalize_tags(" ".join(value))
-    return False, []
-
-def _parse_import_bool(value: object) -> tuple[bool, bool]:
-    if value is None:
-        return True, False
-    if isinstance(value, bool):
-        return True, value
-    return False, False
-
-def _parse_expire_at(value: object) -> tuple[bool, datetime | None]:
-    if value is None or value == "":
-        return True, None
-    if not isinstance(value, str):
-        return False, None
-    parsed = _parse_archive_datetime(value)
-    if parsed is None:
-        return False, None
-    return True, parsed
-
-def _parse_expire_after_views(value: object) -> tuple[bool, int | None]:
-    if value is None:
-        return True, None
-    if not _is_int_value(value) or value < 1 or value > PROFILE_IMPORT_MAX_EXPIRE_VIEWS:
-        return False, None
-    return True, value
-
-def _parse_import_stickers(value: object) -> tuple[bool, list[str]]:
-    if value is None:
-        return True, []
-    if not isinstance(value, list):
-        return False, []
-    cleaned: list[str] = []
-    for item in value:
-        if not isinstance(item, str):
-            return False, []
-        text = item.strip()[:MAX_STICKER_LENGTH]
-        if text:
-            cleaned.append(text)
-        if len(cleaned) >= MAX_STICKERS_PER_PASTE:
-            break
-    return True, cleaned
-
-def _parse_revision_number(value: object) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value > 0 else None
-    if isinstance(value, str):
-        stripped = value.strip()
-        if stripped.isdigit():
-            number = int(stripped)
-            return number if number > 0 else None
-    return None
-
-def _export_revision_data(revision: PasteRevision) -> dict[str, object]:
-    return {
-        "revision_number": revision.revision_number,
-        "event": revision.event,
-        "title": revision.title,
-        "content": revision.content,
-        "syntax": revision.syntax,
-        "view_mode": revision.view_mode,
-        "editor_username": revision.editor.username if revision.editor else None,
-        "created_at": _serialize_datetime(revision.created_at),
-    }
-
-def _export_paste_links(paste: Paste) -> list[str]:
-    if bool(paste.is_encrypted) or paste.view_mode != "markdown":
-        return []
-    return extract_wiki_links(paste.content)
-
-def _export_paste_stickers(paste: Paste) -> list[str]:
-    if bool(paste.is_encrypted):
-        return []
-    return [sticker.text for sticker in paste.stickers]
-
-def _export_paste_data(paste: Paste) -> dict[str, object]:
-    revisions = sorted(paste.revisions, key=lambda item: item.revision_number)
-    return {
-        "slug": paste.slug,
-        "title": paste.title,
-        "content": paste.content,
-        "syntax": paste.syntax,
-        "view_mode": paste.view_mode,
-        "is_url": paste.is_url,
-        "is_encrypted": bool(paste.is_encrypted),
-        "visibility": paste_visibility(paste),
-        "tags": _paste_tags(paste),
-        "stickers": _export_paste_stickers(paste),
-        "links": _export_paste_links(paste),
-        "expire_at": _serialize_datetime(paste.expire_at),
-        "expire_after_views": paste.expire_after_views,
-        "creator_username": paste.creator.username if paste.creator else None,
-        "last_editor_username": paste.last_editor.username if paste.last_editor else None,
-        "created_at": _serialize_datetime(paste.created_at),
-        "updated_at": _serialize_datetime(paste.updated_at),
-        "revisions": [_export_revision_data(revision) for revision in revisions],
-    }
-
-def _export_bookmark_data(bookmark: Bookmark) -> dict[str, object]:
-    return {
-        "title": bookmark.title,
-        "url": bookmark.url,
-        "description": bookmark.description,
-        "tags": _bookmark_tags(bookmark),
-        "created_at": _serialize_datetime(bookmark.created_at),
-        "updated_at": _serialize_datetime(bookmark.updated_at),
-    }
-
-def _export_note_data(note: Note) -> dict[str, object]:
-    return {
-        "title": note.title,
-        "content": note.content,
-        "tags": _note_tags(note),
-        "created_at": _serialize_datetime(note.created_at),
-        "updated_at": _serialize_datetime(note.updated_at),
-    }
-
-def _build_profile_export_payload(session: Session, current_user: User, section: str) -> dict[str, object]:
-    owned_pastes = session.scalars(
-        select(Paste)
-        .options(
-            joinedload(Paste.creator),
-            joinedload(Paste.last_editor),
-            selectinload(Paste.revisions).joinedload(PasteRevision.editor),
-            selectinload(Paste.stickers),
-        )
-        .where(Paste.owner_id == current_user.id, *active_paste_conditions())
-        .order_by(Paste.updated_at.desc(), Paste.created_at.desc())
-    ).all()
-    shared_memberships = session.scalars(
-        select(PasteCollaborator)
-        .options(
-            joinedload(PasteCollaborator.paste).joinedload(Paste.creator),
-            joinedload(PasteCollaborator.paste).joinedload(Paste.last_editor),
-            joinedload(PasteCollaborator.paste).selectinload(Paste.revisions).joinedload(PasteRevision.editor),
-            joinedload(PasteCollaborator.paste).selectinload(Paste.stickers),
-        )
-        .where(PasteCollaborator.user_id == current_user.id)
-        .order_by(PasteCollaborator.joined_at.desc())
-    ).all()
-    shared_pastes = [
-        membership.paste
-        for membership in shared_memberships
-        if membership.paste is not None
-        and membership.paste.owner_id != current_user.id
-        and not is_paste_expired(membership.paste)
-    ]
-    bookmarks = session.scalars(
-        select(Bookmark)
-        .where(Bookmark.user_id == current_user.id)
-        .order_by(Bookmark.updated_at.desc(), Bookmark.created_at.desc())
-    ).all()
-    notes = session.scalars(
-        select(Note)
-        .where(Note.user_id == current_user.id)
-        .order_by(Note.updated_at.desc(), Note.created_at.desc())
-    ).all()
-
-    saved_pastes = [paste for paste in owned_pastes if not paste.is_url and paste.view_mode != "link"]
-    link_pastes = [paste for paste in owned_pastes if paste.is_url or paste.view_mode == "link"]
-    sections = {
-        "saved": [_export_paste_data(paste) for paste in saved_pastes],
-        "shared": [_export_paste_data(paste) for paste in shared_pastes],
-        "bookmarks": [_export_bookmark_data(bookmark) for bookmark in bookmarks],
-        "notes": [_export_note_data(note) for note in notes],
-        "links": [_export_paste_data(paste) for paste in link_pastes],
-    }
-    exported_sections = sections if section == "all" else {section: sections.get(section, [])}
-    return {
-        "app": "rivulet-bin",
-        "version": PROFILE_ARCHIVE_VERSION,
-        "section": section,
-        "exported_at": _serialize_datetime(datetime.now(timezone.utc)),
-        "user": {
-            "username": current_user.username,
-            "preferred_language": normalize_language(current_user.preferred_language),
-            "theme_preference": normalize_theme_preference(current_user.theme_preference),
-            "pygments_theme": normalize_pygments_theme(current_user.pygments_theme),
-        },
-        "sections": exported_sections,
-        "manifest": {
-            "excluded": list(PROFILE_EXPORT_EXCLUDED_FIELDS),
-            "notes": {
-                "encryption_key": (
-                    "Encrypted pastes are exported as ciphertext only. The AES-GCM key lives in the "
-                    "URL fragment, is never stored on the server, and is not part of this archive."
-                ),
-                "edit_key": (
-                    "Edit keys are secrets and are not exported. Restored items receive new edit keys."
-                ),
-                "shared": (
-                    "Shared pastes are restored as shared copies without transferring ownership."
-                ),
-                "view_state": (
-                    "View counts and last-viewed timestamps are not exported; imported pastes start at "
-                    "view_count 0. expire_at and expire_after_views are restored, and entries with "
-                    "invalid or already elapsed expiry are skipped."
-                ),
-                "duplicates": (
-                    "Re-importing skips items that already exist for you (same paste slug, bookmark URL, "
-                    "or note title and content). Slugs owned by another user are imported under a new slug."
-                ),
-            },
-        },
-    }
-
-def _restore_paste_revisions(
-    session: Session,
-    paste: Paste,
-    revisions_payload: object,
-    current_user: User,
-    settings: Settings,
-    report: ProfileImportReport,
-    revision_budget: dict[str, int],
-) -> None:
-    def _record_initial_revision() -> None:
-        if revision_budget["remaining"] <= 0:
-            report.skipped += 1
-            return
-        _record_revision(session, paste, current_user, event="created")
-        revision_budget["remaining"] -= 1
-
-    if not isinstance(revisions_payload, list):
-        _record_initial_revision()
-        return
-
-    candidates: list[tuple[int, dict]] = []
-    for raw_revision in revisions_payload:
-        if not isinstance(raw_revision, dict):
-            report.skipped += 1
-            continue
-        revision_number = _parse_revision_number(raw_revision.get("revision_number"))
-        if revision_number is None:
-            report.skipped += 1
-            continue
-        candidates.append((revision_number, raw_revision))
-    candidates.sort(key=lambda item: item[0])
-
-    seen_numbers: set[int] = set()
-    restored = 0
-    for revision_number, raw_revision in candidates:
-        if revision_number in seen_numbers:
-            report.skipped += 1
-            continue
-        if restored >= PROFILE_IMPORT_MAX_REVISIONS_PER_PASTE or revision_budget["remaining"] <= 0:
-            report.skipped += 1
-            continue
-        raw_content = raw_revision.get("content")
-        if raw_content is None:
-            content = paste.content
-        elif isinstance(raw_content, str):
-            content = raw_content
-        else:
-            report.skipped += 1
-            continue
-        if len(content) > settings.max_content_size:
-            report.skipped += 1
-            continue
-        title_ok, title = _parse_optional_text(raw_revision.get("title"), max_length=120)
-        if not title_ok:
-            report.skipped += 1
-            continue
-        raw_event = raw_revision.get("event")
-        if isinstance(raw_event, str) and raw_event.strip().lower() in {"created", "saved", "toggled"}:
-            event = raw_event.strip().lower()
-        else:
-            event = "saved"
-        syntax = paste.syntax
-        raw_syntax = raw_revision.get("syntax")
-        if isinstance(raw_syntax, str):
-            candidate_syntax = raw_syntax.strip().lower()
-            if candidate_syntax in VALID_SYNTAX_VALUES:
-                syntax = candidate_syntax
-        view_mode = paste.view_mode
-        raw_view_mode = raw_revision.get("view_mode")
-        if isinstance(raw_view_mode, str):
-            candidate_view_mode = raw_view_mode.strip().lower()
-            if candidate_view_mode in VALID_MODE_VALUES:
-                view_mode = candidate_view_mode
-        raw_editor = raw_revision.get("editor_username")
-        editor_id = (
-            current_user.id
-            if isinstance(raw_editor, str) and raw_editor.strip().lower() == current_user.username
-            else None
-        )
-        revision_created_at = _parse_archive_datetime(raw_revision.get("created_at")) or paste.created_at
-        session.add(
-            PasteRevision(
-                paste_id=paste.id,
-                revision_number=revision_number,
-                event=event,
-                title=title,
-                content=content,
-                syntax=syntax,
-                view_mode=view_mode,
-                editor_id=editor_id,
-                created_at=revision_created_at,
-            )
-        )
-        seen_numbers.add(revision_number)
-        restored += 1
-        revision_budget["remaining"] -= 1
-
-    if restored == 0:
-        _record_initial_revision()
-
-def _import_paste_items(
-    session: Session,
-    settings: Settings,
-    current_user: User,
-    items_payload: object,
-    *,
-    shared: bool,
-    report: ProfileImportReport,
-    revision_budget: dict[str, int],
-) -> None:
-    if not isinstance(items_payload, list):
-        return
-
-    for raw_item in items_payload:
-        if not isinstance(raw_item, dict):
-            report.skipped += 1
-            continue
-
-        content_ok, content = _parse_required_text(raw_item.get("content"))
-        if not content_ok or not content.strip():
-            report.skipped += 1
-            continue
-        if len(content) > settings.max_content_size:
-            report.skipped += 1
-            continue
-
-        title_ok, title = _parse_optional_text(raw_item.get("title"), max_length=120)
-        if not title_ok:
-            report.skipped += 1
-            continue
-        tags_ok, tags = _parse_import_tags(raw_item.get("tags"))
-        if not tags_ok:
-            report.skipped += 1
-            continue
-        encrypted_ok, is_encrypted = _parse_import_bool(raw_item.get("is_encrypted"))
-        if not encrypted_ok:
-            report.skipped += 1
-            continue
-        is_url_flag_ok, is_url_flag = _parse_import_bool(raw_item.get("is_url"))
-        if not is_url_flag_ok:
-            report.skipped += 1
-            continue
-        raw_links = raw_item.get("links")
-        if raw_links is not None and (
-            not isinstance(raw_links, list) or not all(isinstance(item, str) for item in raw_links)
-        ):
-            report.skipped += 1
-            continue
-
-        syntax = "auto"
-        raw_syntax = raw_item.get("syntax")
-        if raw_syntax is not None:
-            if not isinstance(raw_syntax, str):
-                report.skipped += 1
-                continue
-            candidate_syntax = raw_syntax.strip().lower()
-            syntax = candidate_syntax if candidate_syntax in VALID_SYNTAX_VALUES else "auto"
-
-        view_mode = "link" if is_url_flag else "code"
-        raw_view_mode = raw_item.get("view_mode")
-        if raw_view_mode is not None:
-            if not isinstance(raw_view_mode, str):
-                report.skipped += 1
-                continue
-            candidate_view_mode = raw_view_mode.strip().lower()
-            if candidate_view_mode in VALID_MODE_VALUES and candidate_view_mode != "auto":
-                view_mode = candidate_view_mode
-
-        if is_encrypted:
-            syntax = "text"
-            view_mode = "code"
-            is_url = False
-        elif is_url_flag or view_mode == "link":
-            normalized_url = normalize_external_url(content)
-            if normalized_url is None:
-                report.skipped += 1
-                continue
-            content = normalized_url
-            is_url = True
-            view_mode = "link"
-        else:
-            is_url = False
-            if view_mode not in {"code", "markdown"}:
-                view_mode = "code"
-
-        expire_ok, expire_at = _parse_expire_at(raw_item.get("expire_at"))
-        if not expire_ok:
-            report.skipped += 1
-            continue
-        if expire_at is not None and expire_at <= datetime.now(timezone.utc):
-            report.skipped += 1
-            continue
-        views_ok, expire_after_views = _parse_expire_after_views(raw_item.get("expire_after_views"))
-        if not views_ok:
-            report.skipped += 1
-            continue
-        stickers_ok, stickers = _parse_import_stickers(raw_item.get("stickers"))
-        if not stickers_ok:
-            report.skipped += 1
-            continue
-        if is_encrypted:
-            stickers = []
-
-        raw_visibility = raw_item.get("visibility")
-        if raw_visibility is not None and not isinstance(raw_visibility, str):
-            report.skipped += 1
-            continue
-        visibility = normalize_visibility(raw_visibility)
-
-        raw_slug = raw_item.get("slug")
-        if raw_slug is not None and not isinstance(raw_slug, str):
-            report.skipped += 1
-            continue
-        desired_slug = normalize_slug(raw_slug or "")
-        slug: str | None = None
-        slug_conflict = False
-        if desired_slug and validate_slug(desired_slug) and desired_slug not in settings.reserved_slugs:
-            existing = session.scalar(select(Paste).where(Paste.slug == desired_slug))
-            if existing is None:
-                slug = desired_slug
-            elif is_paste_expired(existing):
-                if _should_delete_expired_paste(existing):
-                    _delete_paste_with_links(session, existing, commit=False)
-                    slug = desired_slug
-                else:
-                    slug_conflict = True
-            elif is_owner(existing, current_user) or is_collaborator(existing, current_user):
-                report.duplicates += 1
-                continue
-            else:
-                slug_conflict = True
-        elif desired_slug:
-            slug_conflict = True
-
-        if slug is None:
-            slug = _claim_slug(session, settings, "")
-            if slug is None:
-                report.skipped += 1
-                continue
-            if slug_conflict:
-                report.conflicts += 1
-
-        created_at = _parse_archive_datetime(raw_item.get("created_at")) or datetime.now(timezone.utc)
-        updated_at = _parse_archive_datetime(raw_item.get("updated_at")) or created_at
-        paste = Paste(
-            slug=slug,
-            title=title,
-            tags_json=_serialize_tags(tags),
-            content=content,
-            syntax=syntax,
-            view_mode=view_mode,
-            is_url=is_url,
-            is_encrypted=is_encrypted,
-            visibility=visibility,
-            edit_key=generate_edit_key(),
-            view_count=0,
-            expire_at=expire_at,
-            expire_after_views=expire_after_views,
-            owner_id=None if shared else current_user.id,
-            creator_id=current_user.id,
-            last_editor_id=current_user.id,
-            created_at=created_at,
-            updated_at=updated_at,
-        )
-        session.add(paste)
-        session.flush()
-
-        if shared:
-            session.add(PasteCollaborator(paste_id=paste.id, user_id=current_user.id))
-        if view_mode == "markdown" and not is_encrypted:
-            _sync_wiki_links(session, paste, content)
-        if stickers:
-            _sync_stickers(session, paste, json.dumps(stickers, ensure_ascii=False))
-        _restore_paste_revisions(
-            session,
-            paste,
-            raw_item.get("revisions"),
-            current_user,
-            settings,
-            report,
-            revision_budget,
-        )
-        session.flush()
-        report.imported += 1
-
-def _import_bookmark_items(
-    session: Session,
-    current_user: User,
-    items_payload: object,
-    report: ProfileImportReport,
-) -> None:
-    if not isinstance(items_payload, list):
-        return
-
-    for raw_item in items_payload:
-        if not isinstance(raw_item, dict):
-            report.skipped += 1
-            continue
-        raw_url = raw_item.get("url")
-        if not isinstance(raw_url, str):
-            report.skipped += 1
-            continue
-        normalized_url = normalize_external_url(raw_url)
-        if normalized_url is None or len(normalized_url) > BOOKMARK_URL_LIMIT:
-            report.skipped += 1
-            continue
-        title_ok, title = _parse_optional_text(raw_item.get("title"), max_length=120)
-        if not title_ok:
-            report.skipped += 1
-            continue
-        description_ok, description = _parse_optional_text(raw_item.get("description"), max_length=4000)
-        if not description_ok:
-            report.skipped += 1
-            continue
-        tags_ok, tags = _parse_import_tags(raw_item.get("tags"))
-        if not tags_ok:
-            report.skipped += 1
-            continue
-
-        existing = session.scalar(
-            select(Bookmark).where(
-                Bookmark.user_id == current_user.id,
-                Bookmark.url == normalized_url,
-            )
-        )
-        if existing is not None:
-            report.duplicates += 1
-            continue
-
-        created_at = _parse_archive_datetime(raw_item.get("created_at")) or datetime.now(timezone.utc)
-        updated_at = _parse_archive_datetime(raw_item.get("updated_at")) or created_at
-        session.add(
-            Bookmark(
-                user_id=current_user.id,
-                title=title,
-                url=normalized_url,
-                description=description,
-                tags_json=_serialize_tags(tags),
-                created_at=created_at,
-                updated_at=updated_at,
-            )
-        )
-        session.flush()
-        report.imported += 1
-
-def _import_note_items(
-    session: Session,
-    settings: Settings,
-    current_user: User,
-    items_payload: object,
-    report: ProfileImportReport,
-) -> None:
-    if not isinstance(items_payload, list):
-        return
-
-    for raw_item in items_payload:
-        if not isinstance(raw_item, dict):
-            report.skipped += 1
-            continue
-        content_ok, content = _parse_required_text(raw_item.get("content"))
-        if not content_ok or not content.strip():
-            report.skipped += 1
-            continue
-        if len(content) > settings.max_content_size:
-            report.skipped += 1
-            continue
-        title_ok, title = _parse_optional_text(raw_item.get("title"), max_length=120)
-        if not title_ok:
-            report.skipped += 1
-            continue
-        tags_ok, tags = _parse_import_tags(raw_item.get("tags"))
-        if not tags_ok:
-            report.skipped += 1
-            continue
-
-        existing = session.scalar(
-            select(Note).where(
-                Note.user_id == current_user.id,
-                Note.title == title,
-                Note.content == content,
-            )
-        )
-        if existing is not None:
-            report.duplicates += 1
-            continue
-
-        created_at = _parse_archive_datetime(raw_item.get("created_at")) or datetime.now(timezone.utc)
-        updated_at = _parse_archive_datetime(raw_item.get("updated_at")) or created_at
-        session.add(
-            Note(
-                user_id=current_user.id,
-                title=title,
-                content=content,
-                tags_json=_serialize_tags(tags),
-                created_at=created_at,
-                updated_at=updated_at,
-            )
-        )
-        session.flush()
-        report.imported += 1
-
-def _validate_archive_envelope(payload: object, language: str) -> tuple[int, dict]:
-    if not isinstance(payload, dict):
-        raise ValueError(translate(language, "settings.error_file_shape"))
-    app_name = payload.get("app")
-    if app_name is not None and app_name != "rivulet-bin":
-        raise ValueError(translate(language, "settings.error_file_shape"))
-    version = payload.get("version", 1)
-    if isinstance(version, str) and version.strip().isdigit():
-        version = int(version.strip())
-    if not _is_int_value(version) or version not in PROFILE_SUPPORTED_ARCHIVE_VERSIONS:
-        raise ValueError(translate(language, "settings.error_file_version"))
-    sections_payload = payload.get("sections")
-    if not isinstance(sections_payload, dict):
-        raise ValueError(translate(language, "settings.error_file_shape"))
-    for section_name in PROFILE_EXPORT_SECTIONS:
-        if section_name == "all" or section_name not in sections_payload:
-            continue
-        section_value = sections_payload[section_name]
-        if not isinstance(section_value, list):
-            raise ValueError(translate(language, "settings.error_file_shape"))
-        if len(section_value) > PROFILE_IMPORT_MAX_ITEMS_PER_SECTION:
-            raise ValueError(translate(language, "settings.error_import_too_many"))
-    archive_section = payload.get("section")
-    if archive_section is not None and archive_section not in PROFILE_EXPORT_SECTIONS:
-        raise ValueError(translate(language, "settings.error_file_shape"))
-    user_payload = payload.get("user")
-    if user_payload is not None and not isinstance(user_payload, dict):
-        raise ValueError(translate(language, "settings.error_file_shape"))
-    return version, sections_payload
-
-def _import_profile_payload(
-    session: Session,
-    settings: Settings,
-    current_user: User,
-    payload: object,
-    selected_section: str,
-) -> ProfileImportReport:
-    language = normalize_language(current_user.preferred_language)
-    report = ProfileImportReport()
-    try:
-        _version, sections_payload = _validate_archive_envelope(payload, language)
-        available_sections = (
-            [section for section in ("saved", "shared", "bookmarks", "notes", "links") if section in sections_payload]
-            if selected_section == "all"
-            else [selected_section]
-        )
-        revision_budget = {"remaining": PROFILE_IMPORT_MAX_TOTAL_REVISIONS}
-        for section_name in available_sections:
-            raw_section = sections_payload.get(section_name)
-            if section_name in {"saved", "links"}:
-                _import_paste_items(
-                    session,
-                    settings,
-                    current_user,
-                    raw_section,
-                    shared=False,
-                    report=report,
-                    revision_budget=revision_budget,
-                )
-            elif section_name == "shared":
-                _import_paste_items(
-                    session,
-                    settings,
-                    current_user,
-                    raw_section,
-                    shared=True,
-                    report=report,
-                    revision_budget=revision_budget,
-                )
-            elif section_name == "bookmarks":
-                _import_bookmark_items(session, current_user, raw_section, report)
-            elif section_name == "notes":
-                _import_note_items(session, settings, current_user, raw_section, report)
-
-        if selected_section == "all":
-            user_payload = payload.get("user") if isinstance(payload, dict) else None
-            if isinstance(user_payload, dict):
-                preferred_language = user_payload.get("preferred_language")
-                if isinstance(preferred_language, str) and preferred_language.strip().lower() in SUPPORTED_LANGUAGES:
-                    current_user.preferred_language = preferred_language.strip().lower()
-                theme_preference = user_payload.get("theme_preference")
-                if isinstance(theme_preference, str) and theme_preference.strip().lower() in SUPPORTED_THEME_PREFERENCES:
-                    current_user.theme_preference = theme_preference.strip().lower()
-                pygments_theme = user_payload.get("pygments_theme")
-                if isinstance(pygments_theme, str) and pygments_theme.strip() in PYGMENTS_THEMES:
-                    current_user.pygments_theme = pygments_theme.strip()
-                session.add(current_user)
-
-        if report.imported <= 0:
-            session.rollback()
-            return report
-
-        session.flush()
-        session.commit()
-    except ValueError:
-        session.rollback()
-        raise
-    except Exception as exc:
-        session.rollback()
-        logger.exception("Profile import failed")
-        raise ValueError(translate(language, "settings.error_import_failed")) from exc
-    return report
-
 def _build_account_redirect_url(
     request: Request,
     tab: str,
@@ -2698,12 +1392,6 @@ def _profile_resolved_syntax(paste: Paste) -> str:
     resolved_syntax = _resolve_view_syntax(paste.content, paste.syntax, paste.view_mode)
     return resolved_syntax if resolved_syntax in VALID_SYNTAX_VALUES else "text"
 
-def _bookmark_tags(bookmark: Bookmark) -> list[str]:
-    return _deserialize_tags(getattr(bookmark, "tags_json", "[]"))
-
-def _note_tags(note: Note) -> list[str]:
-    return _deserialize_tags(getattr(note, "tags_json", "[]"))
-
 def _truncate_text(value: str, max_length: int) -> str:
     if len(value) <= max_length:
         return value
@@ -2812,300 +1500,6 @@ def _split_note_link_trailing_punctuation(value: str) -> tuple[str, str]:
         trimmed = trimmed[:-1]
 
     return trimmed or value, "".join(reversed(trailing_chars))
-
-def _resolve_short_link_title(
-    title: str | None,
-    url: str,
-    is_url: bool,
-    *,
-    allow_fetch: bool = True,
-) -> str | None:
-    if title or not is_url:
-        return title
-    return _short_link_site_title(url, allow_fetch=allow_fetch)
-
-def _short_link_site_title(url: str, *, allow_fetch: bool = True) -> str | None:
-    parsed = urlparse(url.strip())
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return None
-
-    page_title = _fetch_title_in_threadpool(url, parsed) if allow_fetch else None
-    if page_title:
-        return page_title[:120]
-
-    host = parsed.netloc.lower()
-    if host.startswith("www."):
-        host = host[4:]
-    return host[:120] or None
-
-_SHORT_LINK_FETCH_TIMEOUT = 3
-_SHORT_LINK_FETCH_MAX_BYTES = 65536
-_SHORT_LINK_MAX_REDIRECTS = 3
-_SHORT_LINK_REDIRECT_STATUSES = {301, 302, 303, 307, 308}
-_SHORT_LINK_ALLOWED_PORTS = {80, 443}
-_TITLE_FETCH_MAX_WORKERS = 4
-_TITLE_FETCH_SEMAPHORE = threading.BoundedSemaphore(_TITLE_FETCH_MAX_WORKERS)
-_TITLE_FETCH_EXECUTOR = ThreadPoolExecutor(
-    max_workers=_TITLE_FETCH_MAX_WORKERS,
-    thread_name_prefix="rivulet-title-fetch",
-)
-
-
-def _fetch_title_in_threadpool(url: str, parsed_url) -> str | None:
-    if not _TITLE_FETCH_SEMAPHORE.acquire(blocking=False):
-        return None
-    try:
-        future = _TITLE_FETCH_EXECUTOR.submit(_run_title_fetch, url, parsed_url)
-    except RuntimeError:
-        _TITLE_FETCH_SEMAPHORE.release()
-        return None
-    try:
-        return future.result(timeout=_SHORT_LINK_FETCH_TIMEOUT + 0.5)
-    except FutureTimeoutError:
-        if future.cancel():
-            _TITLE_FETCH_SEMAPHORE.release()
-        return None
-    except Exception:
-        return None
-
-
-def _run_title_fetch(url: str, parsed_url) -> str | None:
-    try:
-        return _fetch_short_link_page_title(url, parsed_url)
-    except Exception:
-        return None
-    finally:
-        _TITLE_FETCH_SEMAPHORE.release()
-_BLOCKED_IPV4_NETWORKS = tuple(
-    ipaddress.ip_network(cidr)
-    for cidr in (
-        "0.0.0.0/8",
-        "10.0.0.0/8",
-        "100.64.0.0/10",
-        "127.0.0.0/8",
-        "169.254.0.0/16",
-        "172.16.0.0/12",
-        "192.0.0.0/24",
-        "192.0.2.0/24",
-        "192.168.0.0/16",
-        "198.18.0.0/15",
-        "198.51.100.0/24",
-        "203.0.113.0/24",
-        "224.0.0.0/4",
-        "240.0.0.0/4",
-    )
-)
-_BLOCKED_IPV6_NETWORKS = tuple(
-    ipaddress.ip_network(cidr)
-    for cidr in (
-        "::/128",
-        "::1/128",
-        "::ffff:0:0/96",
-        "64:ff9b::/96",
-        "64:ff9b:1::/48",
-        "100::/64",
-        "2001::/32",
-        "2001:db8::/32",
-        "2002::/16",
-        "fc00::/7",
-        "fe80::/10",
-        "ff00::/8",
-    )
-)
-
-
-class _PinnedHTTPConnection(http.client.HTTPConnection):
-    def __init__(self, host, port, addresses, timeout):
-        super().__init__(host, port, timeout=timeout)
-        self._pinned_addresses = addresses
-        self._pinned_timeout = timeout
-
-    def connect(self):
-        self.sock = _connect_pinned_address(self._pinned_addresses, self.port, self._pinned_timeout)
-
-
-class _PinnedHTTPSConnection(http.client.HTTPSConnection):
-    def __init__(self, host, port, addresses, timeout):
-        super().__init__(host, port, timeout=timeout, context=ssl.create_default_context())
-        self._pinned_addresses = addresses
-        self._pinned_timeout = timeout
-
-    def connect(self):
-        raw_socket = _connect_pinned_address(self._pinned_addresses, self.port, self._pinned_timeout)
-        try:
-            self.sock = self._context.wrap_socket(raw_socket, server_hostname=self.host)
-        except Exception:
-            raw_socket.close()
-            raise
-
-
-def _connect_pinned_address(addresses, port, timeout):
-    last_error = None
-    for family, raw_ip in addresses:
-        sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.settimeout(timeout)
-        try:
-            if family == socket.AF_INET6:
-                sock.connect((raw_ip, port, 0, 0))
-            else:
-                sock.connect((raw_ip, port))
-            return sock
-        except OSError as exc:
-            last_error = exc
-            sock.close()
-    raise last_error or OSError("No pinned address available")
-
-def _fetch_short_link_page_title(url: str, parsed_url) -> str | None:
-    current_url = url
-    parsed = parsed_url
-    deadline = time.monotonic() + _SHORT_LINK_FETCH_TIMEOUT
-    for _hop in range(_SHORT_LINK_MAX_REDIRECTS + 1):
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-            return None
-        if parsed.username is not None or parsed.password is not None:
-            return None
-        target = _resolve_short_link_target(parsed)
-        if target is None:
-            return None
-        hostname, port, addresses = target
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            return None
-        connection_class = _PinnedHTTPSConnection if parsed.scheme == "https" else _PinnedHTTPConnection
-        connection = connection_class(hostname, port, addresses, remaining)
-        try:
-            request_path = parsed.path or "/"
-            if parsed.query:
-                request_path = f"{request_path}?{parsed.query}"
-            connection.request(
-                "GET",
-                request_path,
-                headers={
-                    "User-Agent": "RivuletBin/1.0 (+https://localhost)",
-                    "Accept": "text/html,application/xhtml+xml",
-                    "Connection": "close",
-                },
-            )
-            response = connection.getresponse()
-            if response.status in _SHORT_LINK_REDIRECT_STATUSES:
-                location = response.getheader("Location")
-                if not location:
-                    return None
-                current_url = urljoin(current_url, location.strip())
-                parsed = urlparse(current_url)
-                continue
-            if not 200 <= response.status < 300:
-                return None
-            content_type = response.headers.get_content_type()
-            if content_type not in {"text/html", "application/xhtml+xml"}:
-                return None
-            charset = response.headers.get_content_charset() or "utf-8"
-            raw_body = bytearray()
-            sock = getattr(connection, "sock", None)
-            while len(raw_body) < _SHORT_LINK_FETCH_MAX_BYTES:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return None
-                if sock is not None:
-                    sock.settimeout(remaining)
-                chunk = response.read1(min(8192, _SHORT_LINK_FETCH_MAX_BYTES - len(raw_body)))
-                if not chunk:
-                    break
-                raw_body.extend(chunk)
-            try:
-                snippet = raw_body.decode(charset, errors="ignore")
-            except LookupError:
-                snippet = raw_body.decode("utf-8", errors="ignore")
-        except Exception:
-            return None
-        finally:
-            connection.close()
-        parser = _HTMLTitleExtractor()
-        parser.feed(snippet)
-        parser.close()
-        return parser.title
-    return None
-
-def _resolve_short_link_target(parsed_url):
-    if parsed_url.username is not None or parsed_url.password is not None:
-        return None
-    hostname = parsed_url.hostname
-    if not hostname:
-        return None
-    try:
-        explicit_port = parsed_url.port
-    except ValueError:
-        return None
-    default_port = 443 if parsed_url.scheme == "https" else 80
-    port = explicit_port or default_port
-    if port not in _SHORT_LINK_ALLOWED_PORTS:
-        return None
-    try:
-        resolved = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
-    except OSError:
-        return None
-
-    addresses = []
-    for entry in resolved:
-        family = entry[0]
-        if family not in {socket.AF_INET, socket.AF_INET6}:
-            continue
-        raw_ip = entry[4][0]
-        try:
-            address = ipaddress.ip_address(raw_ip.split("%", 1)[0])
-        except ValueError:
-            return None
-        if not _is_public_short_link_address(address):
-            return None
-        addresses.append((family, raw_ip))
-    if not addresses:
-        return None
-    return hostname, port, addresses
-
-def _is_public_short_link_address(address) -> bool:
-    if isinstance(address, ipaddress.IPv4Address):
-        if any(address in network for network in _BLOCKED_IPV4_NETWORKS):
-            return False
-    else:
-        if address.ipv4_mapped is not None:
-            return False
-        if any(address in network for network in _BLOCKED_IPV6_NETWORKS):
-            return False
-    if (
-        address.is_private
-        or address.is_loopback
-        or address.is_link_local
-        or address.is_multicast
-        or address.is_reserved
-        or address.is_unspecified
-        or not address.is_global
-    ):
-        return False
-    return True
-
-class _HTMLTitleExtractor(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__()
-        self._inside_title = False
-        self._chunks: list[str] = []
-
-    @property
-    def title(self) -> str | None:
-        text = " ".join(chunk.strip() for chunk in self._chunks if chunk.strip())
-        normalized = " ".join(text.split())
-        return normalized or None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag.lower() == "title" and not self._chunks:
-            self._inside_title = True
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag.lower() == "title":
-            self._inside_title = False
-
-    def handle_data(self, data: str) -> None:
-        if self._inside_title:
-            self._chunks.append(data)
 
 def _bookmark_host(url: str) -> str:
     parsed = urlparse(url.strip())
@@ -3442,199 +1836,6 @@ def _history_items(
 
     return items
 
-def _read_history_cookie(request: Request) -> list[dict[str, str]]:
-    raw_cookie = request.cookies.get(HISTORY_COOKIE_NAME)
-    if not raw_cookie:
-        return []
-
-    try:
-        padded_cookie = raw_cookie + "=" * (-len(raw_cookie) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded_cookie.encode("utf-8")).decode("utf-8"))
-    except (ValueError, json.JSONDecodeError):
-        return []
-
-    if not isinstance(payload, list):
-        return []
-
-    entries: list[dict[str, str]] = []
-    seen_slugs: set[str] = set()
-    for item in payload:
-        if not isinstance(item, dict):
-            continue
-        slug = normalize_slug(str(item.get("slug", "")))
-        key = str(item.get("key", "")).strip()
-        if not validate_slug(slug) or not key or slug in seen_slugs:
-            continue
-        seen_slugs.add(slug)
-        entries.append({"slug": slug, "key": key})
-        if len(entries) >= HISTORY_LIMIT:
-            break
-
-    return entries
-
-def _write_history_cookie(response: Response, request: Request, entries: list[dict[str, str]]) -> None:
-    secure = _is_https_request(request)
-    if not entries:
-        response.delete_cookie(
-            HISTORY_COOKIE_NAME,
-            httponly=True,
-            secure=secure,
-            samesite="lax",
-        )
-        return
-
-    serialized = json.dumps(entries[:HISTORY_LIMIT], separators=(",", ":")).encode("utf-8")
-    encoded = base64.urlsafe_b64encode(serialized).decode("utf-8").rstrip("=")
-    response.set_cookie(
-        HISTORY_COOKIE_NAME,
-        encoded,
-        max_age=60 * 60 * 24 * 365,
-        httponly=True,
-        secure=secure,
-        samesite="lax",
-    )
-
-def _clear_history_cookie(response: Response, request: Request) -> None:
-    _write_history_cookie(response, request, [])
-
-def _set_history_cookie(
-    response: Response,
-    request: Request,
-    slug: str,
-    edit_key: str,
-    previous_slug: str | None = None,
-) -> None:
-    updated_entries = [
-        entry
-        for entry in _read_history_cookie(request)
-        if entry["slug"] not in {slug, previous_slug}
-    ]
-    updated_entries.insert(0, {"slug": slug, "key": edit_key})
-    _write_history_cookie(response, request, updated_entries)
-
-def _remove_history_slug(response: Response, request: Request, slug: str) -> None:
-    updated_entries = [entry for entry in _read_history_cookie(request) if entry["slug"] != slug]
-    _write_history_cookie(response, request, updated_entries)
-
-def _as_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc)
-
-
-def _reveal_cookie_name(paste: Paste) -> str:
-    return f"{REVEAL_COOKIE_PREFIX}{paste.id}"
-
-
-def _reveal_signature(payload: str, settings: Settings) -> str:
-    return hmac.new(
-        settings.secret_salt.encode("utf-8"),
-        payload.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-
-
-def _reveal_generation(paste: Paste, settings: Settings) -> str:
-    material = f"reveal-generation:{paste.id}:{paste.edit_key}".encode("utf-8")
-    return hmac.new(
-        settings.secret_salt.encode("utf-8"),
-        material,
-        hashlib.sha256,
-    ).hexdigest()[:32]
-
-
-def _issue_reveal_token(
-    paste: Paste,
-    settings: Settings,
-    *,
-    now: datetime | None = None,
-) -> tuple[str, int]:
-    reference = _as_utc(now) or datetime.now(timezone.utc)
-    expires_at = int(reference.timestamp()) + REVEAL_GRANT_TTL_SECONDS
-    generation = _reveal_generation(paste, settings)
-    payload = f"{paste.id}.{generation}.{expires_at}.{secrets.token_urlsafe(12)}"
-    return f"{payload}.{_reveal_signature(payload, settings)}", REVEAL_GRANT_TTL_SECONDS
-
-
-def _verify_reveal_token(
-    paste: Paste,
-    token: str | None,
-    settings: Settings,
-    *,
-    now: datetime | None = None,
-) -> bool:
-    if not token:
-        return False
-    parts = token.split(".")
-    if len(parts) != 5:
-        return False
-    paste_id, generation, expires_at_raw, nonce, signature = parts
-    if paste_id != str(paste.id) or not nonce:
-        return False
-    payload = f"{paste_id}.{generation}.{expires_at_raw}.{nonce}"
-    if not hmac.compare_digest(signature, _reveal_signature(payload, settings)):
-        return False
-    if not hmac.compare_digest(generation, _reveal_generation(paste, settings)):
-        return False
-    try:
-        expires_at = int(expires_at_raw)
-    except ValueError:
-        return False
-    reference = _as_utc(now) or datetime.now(timezone.utc)
-    return expires_at > int(reference.timestamp())
-
-
-def _has_valid_reveal_grant(
-    request: Request,
-    paste: Paste,
-    settings: Settings,
-    *,
-    now: datetime | None = None,
-) -> bool:
-    token = request.cookies.get(_reveal_cookie_name(paste))
-    return _verify_reveal_token(paste, token, settings, now=now)
-
-
-def _set_reveal_cookie(
-    response: Response,
-    request: Request,
-    paste: Paste,
-    settings: Settings,
-    *,
-    now: datetime | None = None,
-) -> None:
-    token, max_age = _issue_reveal_token(paste, settings, now=now)
-    response.set_cookie(
-        _reveal_cookie_name(paste),
-        token,
-        max_age=max_age,
-        path="/",
-        httponly=True,
-        secure=_is_https_request(request),
-        samesite="lax",
-    )
-
-
-def _reveal_grace_active(paste: Paste, now: datetime | None = None) -> bool:
-    if not is_view_limited(paste) or is_time_expired(paste, now):
-        return False
-    last_viewed_at = _as_utc(paste.last_viewed_at)
-    if last_viewed_at is None:
-        return False
-    reference = _as_utc(now) or datetime.now(timezone.utc)
-    return (reference - last_viewed_at).total_seconds() < REVEAL_GRANT_TTL_SECONDS
-
-
-def _should_delete_expired_paste(paste: Paste, now: datetime | None = None) -> bool:
-    if not is_paste_expired(paste, now):
-        return False
-    if is_time_expired(paste, now):
-        return True
-    return not _reveal_grace_active(paste, now)
-
-
 def _cleanup_expired_paste(session: Session, paste: Paste, now: datetime | None = None) -> None:
     if _should_delete_expired_paste(paste, now):
         _delete_paste_with_links(session, paste)
@@ -3710,23 +1911,6 @@ def _confirm_open_response(
     return response
 
 
-def _claim_slug(session: Session, settings: Settings, custom_slug: str) -> str | None:
-    normalized = normalize_slug(custom_slug)
-    if normalized:
-        if normalized in settings.reserved_slugs or not validate_slug(normalized):
-            return None
-        existing = session.scalar(select(Paste).where(Paste.slug == normalized))
-        return None if existing else normalized
-
-    for _ in range(20):
-        generated = generate_slug()
-        if generated in settings.reserved_slugs:
-            continue
-        existing = session.scalar(select(Paste).where(Paste.slug == generated))
-        if not existing:
-            return generated
-    return None
-
 def _get_paste_or_404(session: Session, slug: str) -> Paste:
     paste = session.scalar(select(Paste).where(Paste.slug == slug))
     if paste is None:
@@ -3753,14 +1937,6 @@ def _is_paste_expired(paste: Paste) -> bool:
 
 def _active_paste_conditions(now: datetime | None = None) -> tuple:
     return active_paste_conditions(now)
-
-def _delete_paste_with_links(session: Session, paste: Paste, *, commit: bool = True) -> None:
-    slug = paste.slug
-    session.delete(paste)
-    session.flush()
-    session.query(PasteLink).filter(PasteLink.target_slug == slug).delete(synchronize_session=False)
-    if commit:
-        session.commit()
 
 def _purge_expired_pastes(session: Session) -> int:
     expired = [
@@ -3898,26 +2074,6 @@ def _delete_user_account(session: Session, user: User) -> None:
     session.execute(delete(Note).where(Note.user_id == user.id))
     session.delete(user)
     session.commit()
-
-def _record_revision(session: Session, paste: Paste, editor: User | None, *, event: str) -> None:
-    latest_revision_number = session.scalar(
-        select(PasteRevision.revision_number)
-        .where(PasteRevision.paste_id == paste.id)
-        .order_by(PasteRevision.revision_number.desc())
-        .limit(1)
-    )
-    session.add(
-        PasteRevision(
-            paste_id=paste.id,
-            revision_number=(latest_revision_number or 0) + 1,
-            event=event,
-            title=paste.title,
-            content=paste.content,
-            syntax=paste.syntax,
-            view_mode=paste.view_mode,
-            editor_id=editor.id if editor else None,
-        )
-    )
 
 def _home_with_error(
     request: Request,

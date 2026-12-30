@@ -8,9 +8,10 @@ from sqlalchemy import select
 from app.database import SessionLocal
 from app.models import Note, Paste, PasteRevision
 from app.rendering import render_markdown, toggle_task_item
-from app.services import _apply_task_lists, _note_preview_html, _note_rich_html
+from app.markdown_features import apply_task_lists
+from app.services import _note_preview_html, _note_rich_html
 from app.task_lists import parse_task_items
-from tests.access_utils import csrf_for, get_paste_row, new_client, register_user
+from tests.access_utils import csrf_for, get_paste_row, register_user
 from tests.helpers import extract_csrf_token, publish_paste
 from tests.session_helpers import edit_key_from_success
 
@@ -56,7 +57,7 @@ def test_parse_render_toggle_share_one_index_model(name):
     assert [checked for _, checked, _ in states] == [item.checked for item in items]
     assert all(disabled for _, _, disabled in states)
 
-    editable = str(_apply_task_lists(render_markdown(content), True))
+    editable = str(apply_task_lists(render_markdown(content), True))
     editable_states = _checkbox_states(editable)
     assert [index for index, _, _ in editable_states] == [item.index for item in items]
     assert all(not disabled for _, _, disabled in editable_states)
@@ -89,7 +90,7 @@ def test_parse_render_toggle_share_one_index_model(name):
         assert toggled_content != content
         changed_lines = [
             (old, new)
-            for old, new in zip(content.split("\n"), toggled_content.split("\n"))
+            for old, new in zip(content.split("\n"), toggled_content.split("\n"), strict=True)
             if old != new
         ]
         assert len(changed_lines) == 1

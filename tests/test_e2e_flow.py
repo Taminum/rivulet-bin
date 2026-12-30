@@ -209,7 +209,7 @@ def test_encrypted_edit_saves_ciphertext_and_survives_slug_change(clients):
     revision_one = alice.get("/revisions/enc-renamed/1", params={"key": edit_key})
     assert revision_one.status_code == 200
     assert plaintext_marker not in revision_one.text
-    pdf = alice.get(f"/raw/enc-renamed/pdf")
+    pdf = alice.get("/raw/enc-renamed/pdf")
     assert pdf.status_code == 200
 
 

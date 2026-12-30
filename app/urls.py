@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 from app.config import HOST_HEADER_RE
 
 MAX_EXTERNAL_URL_LENGTH = 2048
+BOOKMARK_URL_LIMIT = 2048
 
 _EXPLICIT_SCHEME_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*)://")
 _SCHEME_LIKE_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.-]*):")

@@ -5,8 +5,8 @@ from sqlalchemy import event, func, select
 from app.database import SessionLocal, engine
 from app.models import Paste, PasteLink
 from app.rendering import extract_wiki_links, render_markdown
-from app.services import _apply_wiki_links
-from tests.access_utils import csrf_for, get_paste_row, new_client, register_user, set_expire_at
+from app.markdown_features import apply_wiki_links
+from tests.access_utils import get_paste_row, new_client, register_user, set_expire_at
 from tests.helpers import extract_csrf_token, publish_paste
 from tests.session_helpers import edit_key_from_success
 
@@ -184,7 +184,7 @@ def test_wiki_rendering_batches_missing_slug_lookups():
     with SessionLocal() as session:
         event.listen(engine, "before_cursor_execute", before_cursor_execute)
         try:
-            rendered = str(_apply_wiki_links(html, session))
+            rendered = str(apply_wiki_links(html, session))
         finally:
             event.remove(engine, "before_cursor_execute", before_cursor_execute)
     assert len(statements) == 1

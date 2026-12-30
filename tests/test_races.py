@@ -8,7 +8,7 @@ from sqlalchemy import func, select
 import app.routers.paste_routes as paste_routes
 from app.database import SessionLocal
 from app.models import Paste, PasteRevision
-from app.services import _reveal_cookie_name
+from app.security import reveal_cookie_name
 from tests.access_utils import csrf_for, get_paste_row, new_client
 from tests.helpers import extract_csrf_token, publish_paste, slug_from_success_redirect
 
@@ -71,12 +71,12 @@ def test_concurrent_burn_open_exactly_one_winner():
 
             responses = _concurrently(
                 *[
-                    lambda c=client, t=token: c.post(
-                        f"/open/{slug}",
+                    lambda c=client, t=token, s=slug: c.post(
+                        f"/open/{s}",
                         data={"csrf_token": t},
                         follow_redirects=False,
                     )
-                    for client, token in zip(clients, tokens)
+                    for client, token in zip(clients, tokens, strict=True)
                 ]
             )
             statuses = sorted(response.status_code for response in responses)
@@ -85,7 +85,7 @@ def test_concurrent_burn_open_exactly_one_winner():
             row = get_paste_row(slug)
             assert row is not None
             assert row.view_count == 1
-            cookie_name = _reveal_cookie_name(row)
+            cookie_name = reveal_cookie_name(row)
             winners = [i for i, response in enumerate(responses) if response.status_code == 303]
             assert len(winners) == 1
             winner_index = winners[0]
@@ -161,7 +161,7 @@ def test_concurrent_publish_same_custom_slug_one_wins():
                     data=_publish_payload(t, content=m, custom_slug=custom_slug),
                     follow_redirects=False,
                 )
-                for client, token, marker in zip(clients, tokens, markers)
+                for client, token, marker in zip(clients, tokens, markers, strict=True)
             ]
         )
         statuses = sorted(response.status_code for response in responses)
@@ -200,7 +200,7 @@ def test_generated_slug_retries_after_integrity_conflict(client, monkeypatch):
         calls["count"] += 1
         return existing_slug if calls["count"] == 1 else fresh_slug
 
-    monkeypatch.setattr(paste_routes, "_claim_slug", fake_claim)
+    monkeypatch.setattr(paste_routes, "claim_slug", fake_claim)
     response = publish_paste(client, content="fresh content")
     assert response.status_code == 303
     assert slug_from_success_redirect(response) == fresh_slug
@@ -222,7 +222,7 @@ def test_generated_slug_exhausted_conflict_returns_error_page(client, monkeypatc
         calls["count"] += 1
         return existing_slug
 
-    monkeypatch.setattr(paste_routes, "_claim_slug", fake_claim)
+    monkeypatch.setattr(paste_routes, "claim_slug", fake_claim)
     response = publish_paste(client, content="cannot save marker")
     assert response.status_code == 400
     assert "Could not allocate a unique URL" in response.text
@@ -252,7 +252,7 @@ def test_concurrent_edit_same_custom_slug_one_wins():
                     data=_edit_payload(t, key=k, content=body, custom_slug=target_slug),
                     follow_redirects=False,
                 )
-                for client, token, slug, key, content in zip(clients, tokens, slugs, keys, contents)
+                for client, token, slug, key, content in zip(clients, tokens, slugs, keys, contents, strict=True)
             ]
         )
         statuses = sorted(response.status_code for response in responses)
@@ -289,7 +289,7 @@ def test_concurrent_edits_record_distinct_revisions_without_loss():
                     data=_edit_payload(t, key=key, content=body, custom_slug=slug),
                     follow_redirects=False,
                 )
-                for client, token, content in zip(clients, tokens, contents)
+                for client, token, content in zip(clients, tokens, contents, strict=True)
             ]
         )
         assert [response.status_code for response in responses] == [303, 303], [
@@ -402,7 +402,7 @@ def test_concurrent_toggles_record_distinct_revisions():
                     f"/toggle/{slug}",
                     data={"task_index": 0, "key": key, "csrf_token": t},
                 )
-                for client, token in zip(clients, tokens)
+                for client, token in zip(clients, tokens, strict=True)
             ]
         )
         assert [response.status_code for response in responses] == [200, 200], [

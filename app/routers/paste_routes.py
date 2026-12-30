@@ -46,7 +46,6 @@ from datetime import (
     timezone,
 )
 import time
-from pathlib import Path
 from fastapi.responses import (
     HTMLResponse,
     JSONResponse,
@@ -61,75 +60,75 @@ from sqlalchemy.orm import (
     joinedload,
 )
 
+from app.lifecycle import claim_slug, delete_paste_with_links, record_revision
+from app.markdown_features import (
+    apply_task_lists,
+    apply_wiki_links,
+    paste_backlinks,
+    sync_stickers,
+    sync_wiki_links,
+)
+from app.metadata_fetch import resolve_short_link_title
+from app.paths import PDF_FONT_PATH
+from app.security import (
+    assert_csrf,
+    check_rate_limit,
+    client_ip as get_client_ip,
+    current_user as get_current_user,
+    has_valid_reveal_grant,
+    public_url as build_public_url,
+    remove_history_slug,
+    set_history_cookie,
+    set_reveal_cookie,
+)
 from app.services import (
     VALID_SYNTAX_VALUES,
     WRITE_RETRY_ATTEMPTS,
     WRITE_RETRY_BASE_DELAY,
-    _apply_task_lists,
-    _apply_wiki_links,
     _assert_can_edit_paste,
-    _assert_csrf,
     _base_context,
     _build_content_view,
     _can_user_delete_paste,
     _can_user_edit_paste,
     _changes_url,
-    _check_rate_limit,
-    _claim_slug,
     _cleanup_expired_paste,
-    _client_ip,
     _confirm_open_response,
     _consume_paste_view,
-    _current_user,
-    _delete_paste_with_links,
     _edit_key_matches,
     _edit_url,
     _edit_with_error,
     _expired_paste_response,
     _expiry_status_text,
-    _format_tags_input,
     _get_paste_or_404,
     _get_revision_or_404,
-    _has_valid_reveal_grant,
     _history_items,
     _home_with_error,
     _is_owned_by_user,
     _is_retryable_write_conflict,
     _maybe_attach_collaborator,
     _no_access_response,
-    _normalize_tags,
-    _paste_backlinks,
-    _paste_tags,
     _paste_view_url,
     _profile_user_label,
-    _public_url,
-    _record_revision,
-    _remove_history_slug,
     _render_error_page,
     _resolve_effective_syntax,
     _resolve_expiry,
     _resolve_language,
     _resolve_pygments_theme,
-    _resolve_short_link_title,
     _revision_compare_url,
     _revision_event_label,
     _revision_snapshot_url,
-    _serialize_tags,
-    _set_history_cookie,
-    _set_reveal_cookie,
-    _sync_stickers,
-    _sync_wiki_links,
     _validate_editor_options,
     _viewer_mode_label,
     templates,
 )
+from app.tags import format_tags_input, normalize_tags, paste_tags, serialize_tags
 from urllib.parse import urlencode
 from app.rendering import pygments_theme_css
 
 
 router = APIRouter()
 
-_PDF_FONT_PATH = Path(__file__).resolve().parent.parent / "static" / "vendor" / "dejavu" / "DejaVuSans.ttf"
+_PDF_FONT_PATH = PDF_FONT_PATH
 _PDF_FONT_FAMILY = "DejaVuSans"
 
 
@@ -224,8 +223,8 @@ def preview_markdown(
     csrf_token: str = Form(default=""),
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
-    _assert_csrf(request, csrf_token)
-    if not _check_rate_limit(f"preview:{_client_ip(request)}", limit=120, window=60.0):
+    assert_csrf(request, csrf_token)
+    if not check_rate_limit(f"preview:{get_client_ip(request)}", limit=120, window=60.0):
         return HTMLResponse(
             "Too many preview requests",
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -235,7 +234,7 @@ def preview_markdown(
             "Content is too large to preview",
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
         )
-    rendered = _apply_task_lists(render_markdown(content), False)
+    rendered = apply_task_lists(render_markdown(content), False)
     return HTMLResponse(str(rendered))
 
 
@@ -246,8 +245,8 @@ def detect_syntax_endpoint(
     csrf_token: str = Form(default=""),
     settings: Settings = Depends(get_settings),
 ):
-    _assert_csrf(request, csrf_token)
-    if not _check_rate_limit(f"detect-syntax:{_client_ip(request)}", limit=240, window=60.0):
+    assert_csrf(request, csrf_token)
+    if not check_rate_limit(f"detect-syntax:{get_client_ip(request)}", limit=240, window=60.0):
         return JSONResponse(
             {"detail": "Too many syntax detection requests"},
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -285,8 +284,8 @@ def publish(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ):
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     current_language = _resolve_language(request, current_user)
     requested_visibility = normalize_visibility(visibility)
     is_encrypted = encrypted.strip().lower() in {"true", "on", "1"}
@@ -298,11 +297,11 @@ def publish(
         syntax = "text"
         mode = "code"
     title = title.strip()[:120] or None
-    normalized_tags = _normalize_tags(tags)
+    normalized_tags = normalize_tags(tags)
     effective_syntax = "text" if is_encrypted else _resolve_effective_syntax(content, syntax, mode)
-    client_ip = _client_ip(request)
+    client_ip = get_client_ip(request)
 
-    if not _check_rate_limit(f"publish:{client_ip}", limit=10, window=60.0):
+    if not check_rate_limit(f"publish:{client_ip}", limit=10, window=60.0):
         return _home_with_error(
             request,
             settings,
@@ -405,10 +404,10 @@ def publish(
                     is_url, view_mode = False, "code"
                 else:
                     stripped_content = normalized_url
-        allow_title_fetch = settings.enable_title_fetch and _check_rate_limit(
+        allow_title_fetch = settings.enable_title_fetch and check_rate_limit(
             f"title-fetch:{client_ip}", limit=10, window=60.0
         )
-        title = _resolve_short_link_title(title, stripped_content, is_url, allow_fetch=allow_title_fetch)
+        title = resolve_short_link_title(title, stripped_content, is_url, allow_fetch=allow_title_fetch)
         validation_issue = None if is_url else validate_content(content, effective_syntax)
     if validation_issue:
         return _home_with_error(
@@ -435,13 +434,13 @@ def publish(
     attempts = 1 if custom_slug_requested else WRITE_RETRY_ATTEMPTS
     paste: Paste | None = None
     for attempt in range(attempts):
-        slug = _claim_slug(session, settings, custom_slug)
+        slug = claim_slug(session, settings, custom_slug)
         if slug is None:
             break
         candidate = Paste(
             slug=slug,
             title=title,
-            tags_json=_serialize_tags(normalized_tags),
+            tags_json=serialize_tags(normalized_tags),
             content=stripped_content if is_url else content,
             syntax=effective_syntax,
             view_mode=view_mode,
@@ -459,11 +458,11 @@ def publish(
             session.add(candidate)
             session.flush()
             if view_mode == "markdown" and not is_encrypted:
-                _sync_wiki_links(session, candidate, content)
+                sync_wiki_links(session, candidate, content)
             if not is_encrypted:
-                _sync_stickers(session, candidate, stickers)
+                sync_stickers(session, candidate, stickers)
             editor = session.get(User, owner_id) if owner_id else None
-            _record_revision(session, candidate, editor, event="created")
+            record_revision(session, candidate, editor, event="created")
             session.commit()
             paste = candidate
             break
@@ -502,7 +501,7 @@ def publish(
         url=f"{success_url}?{urlencode({'key': paste.edit_key})}",
         status_code=status.HTTP_303_SEE_OTHER,
     )
-    _set_history_cookie(response, request, paste.slug, paste.edit_key)
+    set_history_cookie(response, request, paste.slug, paste.edit_key)
     return response
 
 @router.get("/success/{slug}", response_class=HTMLResponse, name="success_page")
@@ -515,7 +514,7 @@ def success_page(
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     access = get_paste_access(paste, current_user, key)
     if access.expired:
         return _expired_paste_response(request, session, settings, paste, current_user)
@@ -524,20 +523,20 @@ def success_page(
     if (
         is_view_limited(paste)
         and not has_edit_access(paste, current_user, key)
-        and not _has_valid_reveal_grant(request, paste, settings)
+        and not has_valid_reveal_grant(request, paste, settings)
     ):
         return _no_access_response(request, settings, current_user)
     current_language = _resolve_language(request, current_user)
     link_key = _private_link_key(paste, current_user, key)
     public_url = _append_key(
-        _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
+        build_public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
         link_key,
     )
     raw_url = _append_key(
-        _public_url(request, settings, request.url_for("raw_paste", slug=paste.slug).path),
+        build_public_url(request, settings, request.url_for("raw_paste", slug=paste.slug).path),
         link_key,
     )
-    edit_url = _public_url(request, settings, request.url_for("edit_paste_form", slug=paste.slug).path)
+    edit_url = build_public_url(request, settings, request.url_for("edit_paste_form", slug=paste.slug).path)
     if key:
         edit_url = f"{edit_url}?{urlencode({'key': key})}"
     changes_url = _changes_url(request, paste, current_user, key)
@@ -551,7 +550,7 @@ def success_page(
             title=translate(current_language, "success.title"),
             current_user=current_user,
             paste=paste,
-            tags=_paste_tags(paste),
+            tags=paste_tags(paste),
             public_url=public_url,
             raw_url=raw_url,
             view_url=public_url,
@@ -574,14 +573,14 @@ def raw_paste(
     settings: Settings = Depends(get_settings),
 ) -> PlainTextResponse:
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     raw_language = _resolve_language(request, current_user)
     now = datetime.now(timezone.utc)
     if is_time_expired(paste, now):
         _cleanup_expired_paste(session, paste, now)
         return PlainTextResponse(translate(raw_language, "raw.not_found"), status_code=status.HTTP_404_NOT_FOUND)
     access = get_paste_access(paste, current_user, key)
-    grant_valid = _has_valid_reveal_grant(request, paste, settings, now=now)
+    grant_valid = has_valid_reveal_grant(request, paste, settings, now=now)
     if access.reason == "private" and not grant_valid:
         return PlainTextResponse(translate(raw_language, "raw.private"), status_code=status.HTTP_403_FORBIDDEN)
     if is_view_limited(paste):
@@ -614,7 +613,7 @@ def edit_paste_form(
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     _assert_can_edit_paste(paste, key, current_user)
     if is_paste_expired(paste):
         return _expired_paste_response(request, session, settings, paste, current_user)
@@ -643,7 +642,7 @@ def edit_paste_form(
             syntax_management="manual",
             form_values={
                 "title": paste.title or "",
-                "tags": _format_tags_input(_paste_tags(paste)),
+                "tags": format_tags_input(paste_tags(paste)),
                 "content": paste.content,
                 "custom_slug": paste.slug,
                 "syntax": paste.syntax,
@@ -678,9 +677,9 @@ def edit_paste(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ):
-    _assert_csrf(request, csrf_token)
+    assert_csrf(request, csrf_token)
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     current_language = _resolve_language(request, current_user)
     _assert_can_edit_paste(paste, key, current_user)
     if is_paste_expired(paste):
@@ -698,11 +697,11 @@ def edit_paste(
         syntax = "text"
         mode = "code"
     title = title.strip()[:120] or None
-    normalized_tags = _normalize_tags(tags)
+    normalized_tags = normalize_tags(tags)
     effective_syntax = "text" if is_encrypted else _resolve_effective_syntax(content, syntax, mode)
-    client_ip = _client_ip(request)
+    client_ip = get_client_ip(request)
 
-    if not _check_rate_limit(f"edit:{client_ip}", limit=20, window=60.0):
+    if not check_rate_limit(f"edit:{client_ip}", limit=20, window=60.0):
         return _edit_with_error(
             request,
             settings,
@@ -810,10 +809,10 @@ def edit_paste(
                     is_url, view_mode = False, "code"
                 else:
                     stripped_content = normalized_url
-        allow_title_fetch = settings.enable_title_fetch and _check_rate_limit(
+        allow_title_fetch = settings.enable_title_fetch and check_rate_limit(
             f"title-fetch:{client_ip}", limit=10, window=60.0
         )
-        title = _resolve_short_link_title(title, stripped_content, is_url, allow_fetch=allow_title_fetch)
+        title = resolve_short_link_title(title, stripped_content, is_url, allow_fetch=allow_title_fetch)
         validation_issue = None if is_url else validate_content(content, effective_syntax)
     if validation_issue:
         return _edit_with_error(
@@ -850,7 +849,7 @@ def edit_paste(
         previous_slug = current_paste.slug
         requested_slug = normalize_slug(custom_slug)
         if requested_slug != current_paste.slug:
-            claimed = _claim_slug(session, settings, requested_slug)
+            claimed = claim_slug(session, settings, requested_slug)
             if claimed is None:
                 return _edit_with_error(
                     request,
@@ -871,7 +870,7 @@ def edit_paste(
             current_paste.slug = claimed
         try:
             current_paste.title = title
-            current_paste.tags_json = _serialize_tags(normalized_tags)
+            current_paste.tags_json = serialize_tags(normalized_tags)
             current_paste.content = stripped_content if is_url else content
             current_paste.syntax = effective_syntax
             current_paste.view_mode = view_mode
@@ -881,15 +880,15 @@ def edit_paste(
             current_paste.updated_at = datetime.now(timezone.utc)
             session.add(current_paste)
             session.flush()
-            _sync_wiki_links(
+            sync_wiki_links(
                 session,
                 current_paste,
                 content if (view_mode == "markdown" and not is_encrypted) else "",
             )
             if not is_encrypted:
-                _sync_stickers(session, current_paste, stickers)
+                sync_stickers(session, current_paste, stickers)
             editor = session.get(User, editor_id) if editor_id else None
-            _record_revision(session, current_paste, editor, event="saved")
+            record_revision(session, current_paste, editor, event="saved")
             session.commit()
             saved_paste = current_paste
             break
@@ -929,9 +928,9 @@ def edit_paste(
     editor = session.get(User, editor_id) if editor_id else None
     history_key = key or (saved_paste.edit_key if _can_user_edit_paste(saved_paste, editor) else "")
     if history_key:
-        _set_history_cookie(response, request, saved_paste.slug, history_key, previous_slug=previous_slug)
+        set_history_cookie(response, request, saved_paste.slug, history_key, previous_slug=previous_slug)
     elif previous_slug and previous_slug != saved_paste.slug:
-        _remove_history_slug(response, request, previous_slug)
+        remove_history_slug(response, request, previous_slug)
     return response
 
 @router.post("/edit/{slug}/delete")
@@ -943,16 +942,16 @@ def delete_paste_with_key(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
-    _assert_csrf(request, csrf_token)
+    assert_csrf(request, csrf_token)
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     if not _edit_key_matches(paste, key) and not _can_user_delete_paste(paste, current_user):
         raise HTTPException(status_code=403, detail="You can only delete your own paste")
 
     deleted_slug = paste.slug
-    _delete_paste_with_links(session, paste)
+    delete_paste_with_links(session, paste)
     response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
-    _remove_history_slug(response, request, deleted_slug)
+    remove_history_slug(response, request, deleted_slug)
     return response
 
 @router.get("/revisions/{slug}", response_class=HTMLResponse, name="revisions_page")
@@ -964,7 +963,7 @@ def revisions_page(
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     _assert_can_edit_paste(paste, key, current_user)
     if is_paste_expired(paste):
         return _expired_paste_response(request, session, settings, paste, current_user)
@@ -1014,7 +1013,7 @@ def revision_compare(
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     _assert_can_edit_paste(paste, key, current_user)
     if is_paste_expired(paste):
         return _expired_paste_response(request, session, settings, paste, current_user)
@@ -1025,8 +1024,8 @@ def revision_compare(
     revision_panel = _build_content_view(revision.content, revision.syntax, revision.view_mode, language=current_language)
     for panel in (current_panel, revision_panel):
         if panel["rendered_markdown"]:
-            panel["rendered_markdown"] = _apply_task_lists(
-                _apply_wiki_links(panel["rendered_markdown"], session, current_user, key, language=current_language),
+            panel["rendered_markdown"] = apply_task_lists(
+                apply_wiki_links(panel["rendered_markdown"], session, current_user, key, language=current_language),
                 False,
             )
 
@@ -1062,7 +1061,7 @@ def revision_view(
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     _assert_can_edit_paste(paste, key, current_user)
     if is_paste_expired(paste):
         return _expired_paste_response(request, session, settings, paste, current_user)
@@ -1072,8 +1071,8 @@ def revision_view(
     revision_view_data = _build_content_view(revision.content, revision.syntax, revision.view_mode, language=current_language)
     rendered_markdown = revision_view_data["rendered_markdown"]
     if rendered_markdown:
-        rendered_markdown = _apply_task_lists(
-            _apply_wiki_links(rendered_markdown, session, current_user, key, language=current_language),
+        rendered_markdown = apply_task_lists(
+            apply_wiki_links(rendered_markdown, session, current_user, key, language=current_language),
             False,
         )
 
@@ -1109,7 +1108,7 @@ def export_pdf(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ):
-    if not _check_rate_limit(f"pdf:{_client_ip(request)}", limit=10, window=60.0):
+    if not check_rate_limit(f"pdf:{get_client_ip(request)}", limit=10, window=60.0):
         return _render_error_page(
             request,
             settings,
@@ -1118,13 +1117,13 @@ def export_pdf(
             message_key="error.rate_limited_message",
         )
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     now = datetime.now(timezone.utc)
     if is_time_expired(paste, now):
         _cleanup_expired_paste(session, paste, now)
         raise HTTPException(status_code=404, detail="Paste not found or expired")
     access = get_paste_access(paste, current_user, key)
-    grant_valid = _has_valid_reveal_grant(request, paste, settings, now=now)
+    grant_valid = has_valid_reveal_grant(request, paste, settings, now=now)
     if access.reason == "private" and not grant_valid:
         raise HTTPException(status_code=403, detail="Paste is private")
     if is_view_limited(paste):
@@ -1142,13 +1141,13 @@ def export_pdf(
     try:
         from fpdf.errors import FPDFException
     except ImportError:
-        raise HTTPException(status_code=501, detail="PDF export not available")
+        raise HTTPException(status_code=501, detail="PDF export not available") from None
     try:
         pdf_bytes = _build_paste_pdf(paste)
     except ImportError:
-        raise HTTPException(status_code=501, detail="PDF export not available")
-    except FPDFException:
-        raise HTTPException(status_code=422, detail="PDF export could not render this content")
+        raise HTTPException(status_code=501, detail="PDF export not available") from None
+    except FPDFException as exc:
+        raise HTTPException(status_code=422, detail="PDF export could not render this content") from exc
     filename = f"{paste.slug}.pdf"
     return Response(
         content=pdf_bytes,
@@ -1169,9 +1168,9 @@ def toggle_task(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ):
-    _assert_csrf(request, csrf_token)
+    assert_csrf(request, csrf_token)
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     toggle_key = key or None
 
     if is_paste_expired(paste):
@@ -1211,7 +1210,7 @@ def toggle_task(
             current_paste.updated_at = datetime.now(timezone.utc)
             session.add(current_paste)
             session.flush()
-            _record_revision(session, current_paste, editor, event="toggled")
+            record_revision(session, current_paste, editor, event="toggled")
             session.commit()
             toggled_result = checked
             break
@@ -1221,7 +1220,7 @@ def toggle_task(
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,
                     detail="Paste changed at the same time; please retry",
-                )
+                ) from exc
             time.sleep(WRITE_RETRY_BASE_DELAY * (attempt + 1))
 
     if toggled_result is None:
@@ -1240,14 +1239,14 @@ def open_paste(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ):
-    _assert_csrf(request, csrf_token)
+    assert_csrf(request, csrf_token)
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     now = datetime.now(timezone.utc)
     if is_time_expired(paste, now):
         return _expired_paste_response(request, session, settings, paste, current_user)
     key_value = key or None
-    grant_valid = _has_valid_reveal_grant(request, paste, settings, now=now)
+    grant_valid = has_valid_reveal_grant(request, paste, settings, now=now)
     access = get_paste_access(paste, current_user, key_value)
     if access.reason == "private" and not grant_valid:
         return _no_access_response(request, settings, current_user)
@@ -1275,7 +1274,7 @@ def open_paste(
         url=_view_redirect_url(request, paste, key_value),
         status_code=status.HTTP_303_SEE_OTHER,
     )
-    _set_reveal_cookie(response, request, paste, settings, now=now)
+    set_reveal_cookie(response, request, paste, settings, now=now)
     return response
 
 @router.get("/{slug}", response_class=HTMLResponse, name="view_paste")
@@ -1287,12 +1286,12 @@ def view_paste(
     settings: Settings = Depends(get_settings),
 ):
     paste = _get_paste_or_404(session, slug)
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     current_language = _resolve_language(request, current_user)
     now = datetime.now(timezone.utc)
     if is_time_expired(paste, now):
         return _expired_paste_response(request, session, settings, paste, current_user)
-    grant_valid = _has_valid_reveal_grant(request, paste, settings, now=now)
+    grant_valid = has_valid_reveal_grant(request, paste, settings, now=now)
     access = get_paste_access(paste, current_user, key)
     if access.reason == "private" and not grant_valid:
         return _no_access_response(request, settings, current_user)
@@ -1353,7 +1352,7 @@ def view_paste(
                 title=paste.title or paste.slug,
                 current_user=current_user,
                 paste=paste,
-                tags=_paste_tags(paste),
+                tags=paste_tags(paste),
                 rendered_markdown=None,
                 lines=None,
                 resolved_view_syntax="text",
@@ -1384,8 +1383,8 @@ def view_paste(
         view_data = _build_content_view(paste.content, paste.syntax, paste.view_mode, pygments_theme, language=current_language)
         rendered_markdown = view_data["rendered_markdown"]
         if rendered_markdown:
-            rendered_markdown = _apply_wiki_links(rendered_markdown, session, current_user, key, language=current_language)
-            rendered_markdown = _apply_task_lists(rendered_markdown, can_edit)
+            rendered_markdown = apply_wiki_links(rendered_markdown, session, current_user, key, language=current_language)
+            rendered_markdown = apply_task_lists(rendered_markdown, can_edit)
 
     response = templates.TemplateResponse(
         request=request,
@@ -1396,7 +1395,7 @@ def view_paste(
             title=paste.title or paste.slug,
             current_user=current_user,
             paste=paste,
-            tags=_paste_tags(paste),
+            tags=paste_tags(paste),
             rendered_markdown=rendered_markdown,
             lines=view_data["lines"],
             resolved_view_syntax=view_data["resolved_view_syntax"],
@@ -1411,7 +1410,7 @@ def view_paste(
             edit_key=toggle_key,
             visibility_value=visibility_value,
             expiry_text=_expiry_status_text(paste, current_language),
-            backlinks=_paste_backlinks(session, paste, current_user, key),
+            backlinks=paste_backlinks(session, paste, current_user, key),
             pygments_css=pygments_theme_css(pygments_theme),
             unsafe_link=unsafe_link,
         ),

@@ -8,7 +8,7 @@ from sqlalchemy import select
 from app.database import SessionLocal
 from app.main import app
 from app.models import Paste
-from app.services import REVEAL_GRANT_TTL_SECONDS
+from app.security import REVEAL_GRANT_TTL_SECONDS
 from tests.helpers import extract_csrf_token, publish_paste, slug_from_success_redirect
 
 

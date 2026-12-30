@@ -12,7 +12,8 @@ import sqlglot
 import yaml
 from jsonschema import exceptions as jsonschema_exceptions
 from jsonschema.validators import validator_for
-from tree_sitter_languages import get_parser
+from tree_sitter import Parser
+from tree_sitter_language_pack import get_language
 
 
 @dataclass(frozen=True)
@@ -508,7 +509,10 @@ def _get_tree_sitter_parser(syntax: str):
     language_name = TREE_SITTER_LANGUAGE_MAP.get(syntax)
     if language_name is None:
         return None
-    return get_parser(language_name)
+    try:
+        return Parser(get_language(language_name))
+    except Exception:
+        return None
 
 
 VALIDATORS = {

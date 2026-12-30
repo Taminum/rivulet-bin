@@ -12,7 +12,7 @@ from app.config import get_settings
 from app.database import SessionLocal, engine
 from app.main import app
 from app.models import Bookmark, Note, Paste, PasteCollaborator, PasteRevision, User
-from app.services import _bump_session_version
+from app.security import bump_session_version
 from tests.helpers import extract_csrf_token, publish_paste, slug_from_success_redirect
 from tests.session_helpers import csrf_from, edit_key_from_success, login_user, register_user
 
@@ -43,8 +43,8 @@ def test_session_version_bump_is_atomic_against_stale_orm_state():
         stale_user = stale_session.get(User, user_id)
         assert stale_user is not None
         assert stale_user.session_version == 0
-        assert _bump_session_version(fresh_session, user_id) == 1
-        assert _bump_session_version(stale_session, user_id) == 2
+        assert bump_session_version(fresh_session, user_id) == 1
+        assert bump_session_version(stale_session, user_id) == 2
 
     with SessionLocal() as check_session:
         assert check_session.get(User, user_id).session_version == 2
