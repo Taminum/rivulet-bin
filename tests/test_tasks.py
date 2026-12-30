@@ -190,6 +190,22 @@ def test_unclosed_inline_html_tag_does_not_hide_later_checklists(client, content
     assert row.content == content.replace("- [ ] real", "- [x] real")
 
 
+def test_truncated_note_preview_uses_full_note_task_indices():
+    content = "- [ ] real\n<pre>\n- [ ] example\nline\nline\nline\n</pre>\n- [ ] after"
+    full_items = parse_task_items(content)
+    assert [(item.index, item.line_index) for item in full_items] == [(0, 0), (1, 7)]
+    full_html = str(_note_rich_html(content))
+    assert [(index, checked) for index, checked, _ in _checkbox_states(full_html)] == [
+        (0, False),
+        (1, False),
+    ]
+
+    preview_html = str(_note_preview_html(content))
+    assert [(index, checked) for index, checked, _ in _checkbox_states(preview_html)] == [(0, False)]
+    assert "example" in preview_html
+    assert "data-task-index=\"1\"" not in preview_html
+
+
 def test_bare_cr_line_endings_keep_task_indices_in_sync(client):
     content = "- [ ] a\r- [ ] b"
     items = parse_task_items(content)

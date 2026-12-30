@@ -2739,6 +2739,8 @@ def _note_rich_html(
     max_chars: int | None = None,
     language: str = "en",
 ) -> Markup:
+    full_normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip("\n") or translate(language, "common.no_content")
+    task_items = {item.line_index: item for item in parse_task_items(full_normalized)}
     if max_lines is not None or max_chars is not None:
         normalized = _excerpt_text(
             content,
@@ -2747,9 +2749,7 @@ def _note_rich_html(
             language=language,
         )
     else:
-        normalized = content.replace("\r\n", "\n").replace("\r", "\n").strip("\n") or translate(language, "common.no_content")
-
-    task_items = {item.line_index: item for item in parse_task_items(normalized)}
+        normalized = full_normalized
     rendered_lines: list[str] = []
     for line_index, line in enumerate(normalized.split("\n")):
         item = task_items.get(line_index)
