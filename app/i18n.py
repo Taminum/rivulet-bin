@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import date
 
+from app.syntaxes import SYNTAX_OPTIONS
+
 DEFAULT_LANGUAGE = "en"
 SUPPORTED_LANGUAGES = ("en", "ru")
 SUPPORTED_THEME_PREFERENCES = ("dark", "light", "auto")
@@ -909,69 +911,16 @@ def theme_options(language: str) -> list[tuple[str, str]]:
 
 
 def syntax_options(language: str) -> list[tuple[str, str]]:
-    return [
-        ("auto", translate(language, "syntax.auto")),
-        ("text", translate(language, "syntax.text")),
-        ("markdown", translate(language, "syntax.markdown")),
-        ("python", translate(language, "syntax.python")),
-        ("javascript", translate(language, "syntax.javascript")),
-        ("typescript", translate(language, "syntax.typescript")),
-        ("json", translate(language, "syntax.json")),
-        ("bash", translate(language, "syntax.bash")),
-        ("shell", translate(language, "syntax.bash")),
-        ("html", translate(language, "syntax.html")),
-        ("css", translate(language, "syntax.css")),
-        ("sql", translate(language, "syntax.sql")),
-        ("yaml", translate(language, "syntax.yaml")),
-        ("toml", "TOML"),
-        ("xml", "XML"),
-        ("java", "Java"),
-        ("c", "C"),
-        ("cpp", "C++"),
-        ("csharp", "C#"),
-        ("go", "Go"),
-        ("rust", "Rust"),
-        ("php", "PHP"),
-        ("ruby", "Ruby"),
-        ("swift", "Swift"),
-        ("kotlin", "Kotlin"),
-        ("scala", "Scala"),
-        ("r", "R"),
-        ("lua", "Lua"),
-        ("perl", "Perl"),
-        ("haskell", "Haskell"),
-        ("elixir", "Elixir"),
-        ("dart", "Dart"),
-        ("dockerfile", "Dockerfile"),
-        ("nginx", "Nginx"),
-        ("makefile", "Makefile"),
-        ("diff", "Diff"),
-        ("ini", "INI"),
-        ("properties", "Properties"),
-        ("lisp", "Lisp"),
-        ("fortran", "Fortran"),
-        ("assembly", "Assembly"),
-        ("powershell", "PowerShell"),
-        ("cuda", "CUDA"),
-        ("protobuf", "Protocol Buffers"),
-        ("graphql", "GraphQL"),
-        ("terraform", "Terraform"),
-        ("groovy", "Groovy"),
-        ("matlab", "MATLAB"),
-        ("ocaml", "OCaml"),
-        ("fsharp", "F#"),
-        ("clojure", "Clojure"),
-        ("scheme", "Scheme"),
-        ("julia", "Julia"),
-        ("typescriptreact", "TypeScript React"),
-        ("javascriptreact", "JavaScript React"),
-        ("cmake", "CMake"),
-        ("ansible", "Ansible"),
-        ("systemd", "Systemd"),
-        ("crontab", "Crontab"),
-        ("csv", "CSV"),
-        ("tsv", "TSV"),
-    ]
+    normalized_language = normalize_language(language)
+    messages = TRANSLATIONS.get(normalized_language, {})
+    default_messages = TRANSLATIONS[DEFAULT_LANGUAGE]
+    options: list[tuple[str, str]] = []
+    for value, key, label in SYNTAX_OPTIONS:
+        if key and (key in messages or key in default_messages):
+            options.append((value, translate(normalized_language, key)))
+        else:
+            options.append((value, label))
+    return options
 
 
 def mode_options(language: str) -> list[tuple[str, str]]:

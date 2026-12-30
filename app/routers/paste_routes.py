@@ -40,7 +40,7 @@ from app.rendering import (
     toggle_task_item,
 )
 from app.urls import normalize_external_url
-from app.validation import validate_content
+from app.validation import detect_syntax, validate_content
 from datetime import (
     datetime,
     timezone,
@@ -49,6 +49,7 @@ import time
 from pathlib import Path
 from fastapi.responses import (
     HTMLResponse,
+    JSONResponse,
     PlainTextResponse,
     RedirectResponse,
     Response,
@@ -61,6 +62,7 @@ from sqlalchemy.orm import (
 )
 
 from app.services import (
+    VALID_SYNTAX_VALUES,
     WRITE_RETRY_ATTEMPTS,
     WRITE_RETRY_BASE_DELAY,
     _apply_task_lists,
@@ -133,7 +135,74 @@ _PDF_FONT_FAMILY = "DejaVuSans"
 
 def _sanitize_pdf_text(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n").expandtabs(4)
-    return "".join(ch for ch in text if ch == "\n" or (ch >= " " and ch != "\x7f"))
+    return "".join(
+        ch
+        for ch in text
+        if ch == "\n" or (ch >= " " and ch != "\x7f" and not (0xD800 <= ord(ch) <= 0xDFFF))
+    )
+
+
+def _write_pdf_line(pdf, text: str, fpdf_exception: type[Exception]) -> None:
+    try:
+        pdf.multi_cell(0, 5, text=text, align="L", new_x="LMARGIN", new_y="NEXT", wrapmode="CHAR")
+        return
+    except fpdf_exception:
+        pass
+    without_astral = "".join(ch for ch in text if ord(ch) <= 0xFFFF)
+    if without_astral and without_astral != text:
+        try:
+            pdf.multi_cell(
+                0,
+                5,
+                text=without_astral,
+                align="L",
+                new_x="LMARGIN",
+                new_y="NEXT",
+                wrapmode="CHAR",
+            )
+            return
+        except fpdf_exception:
+            pass
+    fallback = text.encode("ascii", errors="replace").decode("ascii")
+    pdf.multi_cell(0, 5, text=fallback, align="L", new_x="LMARGIN", new_y="NEXT", wrapmode="CHAR")
+
+
+def _build_paste_pdf(paste: Paste) -> bytes:
+    from fpdf import FPDF
+    from fpdf.errors import FPDFException
+
+    if not _PDF_FONT_PATH.is_file():
+        raise ImportError("PDF font is not available")
+
+    pdf = FPDF()
+    pdf.add_font(_PDF_FONT_FAMILY, fname=str(_PDF_FONT_PATH))
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+    pdf.set_font(_PDF_FONT_FAMILY, size=10)
+
+    title = _sanitize_pdf_text(paste.title or paste.slug).strip() or paste.slug
+    pdf.multi_cell(0, 5, text=title, align="L", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font(_PDF_FONT_FAMILY, size=8)
+    meta = f"Created: {paste.created_at.strftime('%Y-%m-%d %H:%M') if paste.created_at else 'N/A'} | Views: {paste.view_count} | Syntax: {paste.syntax}"
+    pdf.multi_cell(0, 4, text=_sanitize_pdf_text(meta), align="L", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(5)
+
+    pdf.set_font(_PDF_FONT_FAMILY, size=10)
+    content = paste.content.replace("\r\n", "\n").replace("\r", "\n")
+    if paste.is_encrypted:
+        pdf_lines = ["Encrypted content"]
+    elif content.strip():
+        pdf_lines = content.split("\n")
+    else:
+        pdf_lines = ["Empty content"]
+    for line in pdf_lines:
+        text = _sanitize_pdf_text(line)
+        if not text:
+            pdf.ln(5)
+            continue
+        _write_pdf_line(pdf, text, FPDFException)
+
+    return bytes(pdf.output())
 
 
 def _private_link_key(paste: Paste, current_user, key: str | None) -> str | None:
@@ -164,10 +233,34 @@ def preview_markdown(
     if len(content) > settings.max_content_size:
         return HTMLResponse(
             "Content is too large to preview",
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
         )
     rendered = _apply_task_lists(render_markdown(content), False)
     return HTMLResponse(str(rendered))
+
+
+@router.post("/detect-syntax", name="detect_syntax")
+def detect_syntax_endpoint(
+    request: Request,
+    content: str = Form(default=""),
+    csrf_token: str = Form(default=""),
+    settings: Settings = Depends(get_settings),
+):
+    _assert_csrf(request, csrf_token)
+    if not _check_rate_limit(f"detect-syntax:{_client_ip(request)}", limit=240, window=60.0):
+        return JSONResponse(
+            {"detail": "Too many syntax detection requests"},
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+    if len(content) > settings.max_content_size:
+        return JSONResponse(
+            {"detail": "Content is too large to detect syntax"},
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+        )
+    detected = detect_syntax(content)
+    if detected not in VALID_SYNTAX_VALUES:
+        detected = "auto"
+    return {"syntax": detected}
 
 
 def _view_redirect_url(request: Request, paste: Paste, key: str | None) -> str:
@@ -1047,41 +1140,15 @@ def export_pdf(
         if not access.can_read:
             raise HTTPException(status_code=403, detail="Paste is private")
     try:
-        from fpdf import FPDF
         from fpdf.errors import FPDFException
     except ImportError:
         raise HTTPException(status_code=501, detail="PDF export not available")
-    if not _PDF_FONT_PATH.is_file():
+    try:
+        pdf_bytes = _build_paste_pdf(paste)
+    except ImportError:
         raise HTTPException(status_code=501, detail="PDF export not available")
-
-    pdf = FPDF()
-    pdf.add_font(_PDF_FONT_FAMILY, fname=str(_PDF_FONT_PATH))
-    pdf.set_auto_page_break(auto=True, margin=15)
-    pdf.add_page()
-    pdf.set_font(_PDF_FONT_FAMILY, size=10)
-
-    title = _sanitize_pdf_text(paste.title or paste.slug).strip() or paste.slug
-    pdf.multi_cell(0, 5, text=title, align="L", new_x="LMARGIN", new_y="NEXT")
-    pdf.set_font(_PDF_FONT_FAMILY, size=8)
-    meta = f"Created: {paste.created_at.strftime('%Y-%m-%d %H:%M') if paste.created_at else 'N/A'} | Views: {paste.view_count} | Syntax: {paste.syntax}"
-    pdf.multi_cell(0, 4, text=_sanitize_pdf_text(meta), align="L", new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(5)
-
-    pdf.set_font(_PDF_FONT_FAMILY, size=10)
-    content = paste.content.replace("\r\n", "\n").replace("\r", "\n")
-    pdf_lines = ["Encrypted content"] if paste.is_encrypted else content.split("\n")
-    for line in pdf_lines:
-        text = _sanitize_pdf_text(line)
-        if not text:
-            pdf.ln(5)
-            continue
-        try:
-            pdf.multi_cell(0, 5, text=text, align="L", new_x="LMARGIN", new_y="NEXT", wrapmode="CHAR")
-        except FPDFException:
-            fallback = text.encode("ascii", errors="replace").decode("ascii")
-            pdf.multi_cell(0, 5, text=fallback, align="L", new_x="LMARGIN", new_y="NEXT", wrapmode="CHAR")
-
-    pdf_bytes = bytes(pdf.output())
+    except FPDFException:
+        raise HTTPException(status_code=422, detail="PDF export could not render this content")
     filename = f"{paste.slug}.pdf"
     return Response(
         content=pdf_bytes,

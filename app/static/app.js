@@ -41,15 +41,6 @@ const shareDialog = document.querySelector("[data-share-dialog]");
 const notePreviewDialog = document.querySelector("[data-note-preview-dialog]");
 const noteDialog = document.querySelector("[data-note-dialog]");
 const preferencesForm = document.querySelector("[data-preferences-form]");
-const SQL_START_RE = /^\s*(select|with|insert|update|delete|create|alter|drop)\b/i;
-const HTML_START_RE = /^\s*<(?:!doctype|html|head|body|div|span|script|style|main|section|article|\w+-\w+)/i;
-const CSS_RE = /(^|})\s*[^{}\n]+?\{\s*[^{}:;\n]+:\s*[^{};\n]+;\s*[^{}]*\}/s;
-const YAML_RE = /^\s*[\w"'-]+\s*:\s*.+$/m;
-const PYTHON_RE = /^\s*(def |class |from |import |async def |if __name__ == ['"]__main__['"]:)/m;
-const BASH_RE = /^\s*(#!\/bin\/(ba)?sh|echo\b|export\b|if \[|for\b|while\b|case\b)/m;
-const TYPESCRIPT_RE = /\b(interface|type|enum|implements|readonly|public|private|protected)\b|:\s*(string|number|boolean|unknown|never|void|Record<|Promise<|Array<)/;
-const JAVASCRIPT_RE = /\b(const|let|var|function|console\.|document\.|window\.|import\s|export\s)\b|=>/;
-const TEXT_WORD_RE = /[A-Za-zА-Яа-яЁё]{2,}/g;
 
 function themeLabel(themePreference) {
   return UI_MESSAGES.themeLabels?.[themePreference] || themePreference[0].toUpperCase() + themePreference.slice(1);
@@ -538,137 +529,159 @@ function getAssociatedField(form, name) {
   return document.querySelector(`[form="${form.id}"][name="${name}"]`) || form.querySelector(`[name="${name}"]`);
 }
 
-function looksLikeJson(content) {
-  return Boolean(content) && /^[\[{]/.test(content);
-}
-
-function looksLikeUrlText(content) {
-  if (!content || /\s/.test(content)) {
-    return false;
-  }
-
-  try {
-    const parsed = new URL(content);
-    return ["http:", "https:"].includes(parsed.protocol) && Boolean(parsed.host);
-  } catch {
-    return false;
-  }
-}
-
-function looksLikeYaml(content) {
-  if (content.startsWith("---")) {
-    return true;
-  }
-
-  if (content.startsWith("{") || content.startsWith("[")) {
-    return false;
-  }
-
-  if (looksLikeUrlText(content)) {
-    return false;
-  }
-
-  return YAML_RE.test(content);
-}
-
-function looksLikeCss(content) {
-  if (content.startsWith("{") || content.startsWith("[")) {
-    return false;
-  }
-
-  if (content.includes("<") || content.includes("function")) {
-    return false;
-  }
-
-  return CSS_RE.test(content);
-}
-
-function countPatternMatches(content, pattern) {
-  const matches = content.match(pattern);
-  return matches ? matches.length : 0;
-}
-
-function looksLikePlainText(content) {
-  if (content.length < 120) {
-    return false;
-  }
-
-  const lines = content
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  const wordCount = countPatternMatches(content, TEXT_WORD_RE);
-  if (wordCount < 18) {
-    return false;
-  }
-
-  const codeSymbolCount = Array.from(content).filter((symbol) => "{}[]();<>`$\\".includes(symbol)).length;
-  if (codeSymbolCount > Math.max(6, Math.floor(content.length / 100))) {
-    return false;
-  }
-
-  const sentencePunctuationCount = Array.from(content).filter((symbol) => ".!?".includes(symbol)).length;
-  const longTextLineCount = lines.filter((line) => countPatternMatches(line, TEXT_WORD_RE) >= 5).length;
-  const hasTextShape = lines.length >= 3 || sentencePunctuationCount >= 2;
-  return hasTextShape && longTextLineCount >= 1;
-}
-
 function isSyntaxAutoManaged(syntaxField) {
   return syntaxField.value === "auto" || syntaxField.dataset.syntaxManagement === "auto";
 }
 
-function detectSyntaxFromText(content) {
-  const trimmed = content.trim();
-  if (!trimmed) {
-    return "auto";
+function readEditorValue(form, textarea) {
+  const editor = form?._rivuletEditor;
+  if (editor && typeof editor.getValue === "function") {
+    return editor.getValue();
+  }
+  return textarea ? textarea.value : "";
+}
+
+function isEncryptedEditorContext(form, encryptToggle = null) {
+  if (form?.dataset?.encrypted === "true") {
+    return true;
+  }
+  const toggle = encryptToggle || form?.querySelector?.("[data-encrypt-toggle]");
+  return Boolean(toggle && toggle.checked && !toggle.disabled);
+}
+
+function createSyntaxAutoDetector(form, textarea, syntaxField, modeField, editor) {
+  let syntaxTimer = null;
+  let syntaxSequence = 0;
+  let syntaxAbort = null;
+  const csrfField = form.querySelector('input[name="csrf_token"]');
+  const encryptToggle = form.querySelector("[data-encrypt-toggle]");
+
+  const cancelPending = () => {
+    window.clearTimeout(syntaxTimer);
+    syntaxTimer = null;
+    syntaxSequence += 1;
+    if (syntaxAbort) {
+      syntaxAbort.abort();
+      syntaxAbort = null;
+    }
+  };
+
+  const isModeSkipped = () => Boolean(modeField && ["markdown", "link"].includes(modeField.value));
+
+  const refreshLanguage = () => {
+    updateEditorLanguage(editor, syntaxField, modeField);
+    if (typeof form._rivuletPreviewRefresh === "function") {
+      form._rivuletPreviewRefresh();
+    }
+  };
+
+  const applyDetected = (value) => {
+    if (!syntaxField || !isSyntaxAutoManaged(syntaxField)) {
+      return;
+    }
+    if (value && syntaxField.value !== value) {
+      syntaxField.value = value;
+      syntaxField.dataset.syntaxManagement = "auto";
+    }
+    refreshLanguage();
+  };
+
+  const detectNow = async () => {
+    if (!syntaxField || !isSyntaxAutoManaged(syntaxField)) {
+      return;
+    }
+    if (isModeSkipped() || isEncryptedEditorContext(form, encryptToggle)) {
+      return;
+    }
+    const content = readEditorValue(form, textarea);
+    const requestId = ++syntaxSequence;
+    if (syntaxAbort) {
+      syntaxAbort.abort();
+    }
+    syntaxAbort = new AbortController();
+    const body = new URLSearchParams();
+    body.set("content", content);
+    body.set("csrf_token", csrfField?.value || "");
+    try {
+      const response = await fetch("/detect-syntax", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
+        body: body.toString(),
+        credentials: "same-origin",
+        signal: syntaxAbort.signal,
+      });
+      if (!response.ok) {
+        return;
+      }
+      const data = await response.json();
+      if (requestId !== syntaxSequence) {
+        return;
+      }
+      if (!isSyntaxAutoManaged(syntaxField) || isModeSkipped() || isEncryptedEditorContext(form, encryptToggle)) {
+        return;
+      }
+      if (data && typeof data.syntax === "string") {
+        applyDetected(data.syntax);
+      }
+    } catch (error) {
+      if (error?.name !== "AbortError") {
+        // Keep the previous state; the server resolves "auto" on save.
+      }
+    }
+  };
+
+  const schedule = (delay = 180) => {
+    if (!syntaxField || !isSyntaxAutoManaged(syntaxField)) {
+      return;
+    }
+    if (isModeSkipped() || isEncryptedEditorContext(form, encryptToggle)) {
+      return;
+    }
+    window.clearTimeout(syntaxTimer);
+    syntaxTimer = window.setTimeout(detectNow, delay);
+  };
+
+  const resetForSkippedMode = () => {
+    cancelPending();
+    if (syntaxField && isSyntaxAutoManaged(syntaxField) && syntaxField.value !== "auto") {
+      syntaxField.value = "auto";
+      syntaxField.dataset.syntaxManagement = "auto";
+      refreshLanguage();
+    }
+  };
+
+  if (syntaxField) {
+    syntaxField.addEventListener("change", () => {
+      syntaxField.dataset.syntaxManagement = syntaxField.value === "auto" ? "auto" : "manual";
+      if (syntaxField.value === "auto") {
+        schedule(0);
+        return;
+      }
+      cancelPending();
+      refreshLanguage();
+    });
   }
 
-  if (looksLikeUrlText(trimmed)) {
-    return "auto";
+  if (modeField) {
+    modeField.addEventListener("change", () => {
+      if (syntaxField && isSyntaxAutoManaged(syntaxField)) {
+        if (isModeSkipped()) {
+          resetForSkippedMode();
+        } else {
+          schedule(0);
+        }
+      }
+      refreshLanguage();
+    });
   }
 
-  if (looksLikeJson(trimmed)) {
-    return "json";
-  }
+  const resetOnSubmit = () => {
+    if (syntaxField && syntaxField.dataset.syntaxManagement === "auto") {
+      syntaxField.value = "auto";
+    }
+  };
 
-  if (looksLikeYaml(trimmed)) {
-    return "yaml";
-  }
-
-  if (HTML_START_RE.test(trimmed)) {
-    return "html";
-  }
-
-  if (SQL_START_RE.test(trimmed)) {
-    return "sql";
-  }
-
-  if (BASH_RE.test(trimmed)) {
-    return "bash";
-  }
-
-  if (PYTHON_RE.test(trimmed)) {
-    return "python";
-  }
-
-  if (TYPESCRIPT_RE.test(trimmed)) {
-    return "typescript";
-  }
-
-  if (JAVASCRIPT_RE.test(trimmed)) {
-    return "javascript";
-  }
-
-  if (looksLikeCss(trimmed)) {
-    return "css";
-  }
-
-  if (looksLikePlainText(trimmed)) {
-    return "text";
-  }
-
-  return "auto";
+  return { schedule, cancelPending, resetOnSubmit, detectNow };
 }
 
 function registerCodeMirrorModes() {
@@ -871,20 +884,6 @@ function applyEditorValidationHighlight(wrapper, editor) {
   });
 }
 
-function syncAutoDetectedSyntax(getValue, syntaxField, modeField, editor = null) {
-  if (!syntaxField || !isSyntaxAutoManaged(syntaxField)) {
-    return;
-  }
-
-  if (modeField && ["markdown", "link"].includes(modeField.value)) {
-    return;
-  }
-
-  syntaxField.value = detectSyntaxFromText(getValue());
-  syntaxField.dataset.syntaxManagement = "auto";
-  updateEditorLanguage(editor, syntaxField, modeField);
-}
-
 function buildCodeEditor(form, textarea, syntaxField, modeField, wrapper) {
   if (typeof window.CodeMirror === "undefined") {
     return null;
@@ -944,6 +943,8 @@ function buildCodeEditor(form, textarea, syntaxField, modeField, wrapper) {
     },
   });
 
+  form._rivuletEditor = editor;
+  textarea._rivuletEditor = editor;
   wrapper?.classList.add("is-editor-ready");
   updateEditorLanguage(editor, syntaxField, modeField);
   return editor;
@@ -955,24 +956,12 @@ function initializeCodeEditor(form, textarea, syntaxField, modeField, wrapper) {
     return null;
   }
 
-  let syntaxSyncTimer = null;
-  const scheduleSyntaxSync = () => {
-    if (!syntaxField || !isSyntaxAutoManaged(syntaxField)) {
-      return;
-    }
+  const syntaxController = createSyntaxAutoDetector(form, textarea, syntaxField, modeField, editor);
+  form._rivuletSyntax = syntaxController;
 
-    window.clearTimeout(syntaxSyncTimer);
-    syntaxSyncTimer = window.setTimeout(() => {
-      syncAutoDetectedSyntax(() => editor.getValue(), syntaxField, modeField, editor);
-    }, 80);
-  };
-
-  editor.on("change", (_instance, change) => {
+  editor.on("change", () => {
     clearValidationState(wrapper, editor);
-
-    if (change.origin === "paste") {
-      scheduleSyntaxSync();
-    }
+    syntaxController.schedule();
   });
 
   editor.on("keydown", (_instance, event) => {
@@ -980,34 +969,8 @@ function initializeCodeEditor(form, textarea, syntaxField, modeField, wrapper) {
   });
 
   form.addEventListener("submit", () => {
+    syntaxController.resetOnSubmit();
     editor.save();
-  });
-
-  if (syntaxField) {
-    syntaxField.addEventListener("change", () => {
-      syntaxField.dataset.syntaxManagement = syntaxField.value === "auto" ? "auto" : "manual";
-
-      if (syntaxField.value === "auto") {
-        scheduleSyntaxSync();
-        return;
-      }
-
-      updateEditorLanguage(editor, syntaxField, modeField);
-    });
-  }
-
-  if (modeField) {
-    modeField.addEventListener("change", () => {
-      updateEditorLanguage(editor, syntaxField, modeField);
-
-      if (syntaxField && isSyntaxAutoManaged(syntaxField)) {
-        scheduleSyntaxSync();
-      }
-    });
-  }
-
-  editor.getWrapperElement().addEventListener("paste", () => {
-    scheduleSyntaxSync();
   });
 
   if (wrapper?.dataset.validationLine) {
@@ -1015,7 +978,7 @@ function initializeCodeEditor(form, textarea, syntaxField, modeField, wrapper) {
   }
 
   if (syntaxField && isSyntaxAutoManaged(syntaxField) && editor.getValue().trim()) {
-    scheduleSyntaxSync();
+    syntaxController.schedule(0);
   }
 
   return editor;
@@ -1027,8 +990,12 @@ function initializePlainTextarea(form, textarea, syntaxField, modeField, wrapper
     textarea.addEventListener("scroll", () => updateValidationMarker(wrapper, textarea));
   }
 
+  const syntaxController = createSyntaxAutoDetector(form, textarea, syntaxField, modeField, null);
+  form._rivuletSyntax = syntaxController;
+
   textarea.addEventListener("input", () => {
     clearValidationState(wrapper);
+    syntaxController.schedule();
   });
 
   textarea.addEventListener("keydown", (event) => {
@@ -1046,28 +1013,13 @@ function initializePlainTextarea(form, textarea, syntaxField, modeField, wrapper
     }
   });
 
-  if (syntaxField) {
-    syntaxField.addEventListener("change", () => {
-      syntaxField.dataset.syntaxManagement = syntaxField.value === "auto" ? "auto" : "manual";
-      if (syntaxField.value === "auto") {
-        syncAutoDetectedSyntax(() => textarea.value, syntaxField, modeField);
-      }
-    });
-  }
-
-  if (modeField) {
-    modeField.addEventListener("change", () => {
-      if (syntaxField && isSyntaxAutoManaged(syntaxField)) {
-        syncAutoDetectedSyntax(() => textarea.value, syntaxField, modeField);
-      }
-    });
-  }
-
-  textarea.addEventListener("paste", () => {
-    window.setTimeout(() => {
-      syncAutoDetectedSyntax(() => textarea.value, syntaxField, modeField);
-    }, 0);
+  form.addEventListener("submit", () => {
+    syntaxController.resetOnSubmit();
   });
+
+  if (syntaxField && isSyntaxAutoManaged(syntaxField) && textarea.value.trim()) {
+    syntaxController.schedule(0);
+  }
 }
 
 applyTheme(localStorage.getItem(THEME_KEY) || document.documentElement.dataset.themePreference || "dark");
@@ -1492,32 +1444,42 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
   const previewButtons = [...document.querySelectorAll("[data-preview-toggle]")];
   const csrfField = form.querySelector('input[name="csrf_token"]');
   const encryptToggle = form.querySelector("[data-encrypt-toggle]");
+  const editor = form._rivuletEditor || null;
 
   let previewTimer = null;
   let previewRequestId = 0;
   let previewAbort = null;
 
   function isEncryptedContext() {
-    if (form.dataset.encrypted === "true") return true;
-    return Boolean(encryptToggle && encryptToggle.checked && !encryptToggle.disabled);
+    return isEncryptedEditorContext(form, encryptToggle);
+  }
+
+  function currentContent() {
+    return readEditorValue(form, textarea);
   }
 
   function renderLocalPreview(content) {
     previewContent.textContent = content;
   }
 
-  async function updatePreview() {
-    const content = textarea.value;
-    const requestId = ++previewRequestId;
+  function cancelPreviewWork() {
+    window.clearTimeout(previewTimer);
+    previewTimer = null;
+    previewRequestId += 1;
     if (previewAbort) {
       previewAbort.abort();
       previewAbort = null;
     }
+  }
+
+  async function updatePreview(requestId, content) {
+    if (requestId !== previewRequestId) return;
     if (isEncryptedContext()) {
       renderLocalPreview(content);
       return;
     }
     previewAbort = new AbortController();
+    const controller = previewAbort;
     const body = new URLSearchParams();
     body.set("content", content);
     body.set("csrf_token", csrfField?.value || "");
@@ -1527,17 +1489,34 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
         headers: { "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8" },
         body: body.toString(),
         credentials: "same-origin",
-        signal: previewAbort.signal,
+        signal: controller.signal,
       });
       if (!response.ok) throw new Error("Preview request failed");
       const html = await response.text();
-      if (requestId !== previewRequestId) return;
+      if (requestId !== previewRequestId || controller.signal.aborted) return;
+      if (isEncryptedContext()) {
+        renderLocalPreview(content);
+        return;
+      }
       // The server sanitizes this HTML with the same bleach pipeline as paste views.
       previewContent.innerHTML = html;
     } catch (error) {
-      if (error?.name === "AbortError" || requestId !== previewRequestId) return;
+      if (error?.name === "AbortError" || requestId !== previewRequestId || controller.signal.aborted) return;
       renderLocalPreview(content);
     }
+  }
+
+  function schedulePreview(delay = 200) {
+    previewRequestId += 1;
+    const requestId = previewRequestId;
+    if (previewAbort) {
+      previewAbort.abort();
+      previewAbort = null;
+    }
+    window.clearTimeout(previewTimer);
+    previewTimer = window.setTimeout(() => {
+      updatePreview(requestId, currentContent());
+    }, delay);
   }
 
   function isMarkdownContext() {
@@ -1549,16 +1528,22 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
   function updatePreviewAvailability() {
     const available = isMarkdownContext();
     for (const button of previewButtons) {
+      button.hidden = false;
       button.disabled = !available;
       button.title = available
         ? (UI_MESSAGES.previewToggleTitle || "Toggle markdown preview")
         : (UI_MESSAGES.previewUnavailableTitle || "Switch Mode or Syntax to Markdown to preview");
     }
-    if (!available && !previewPanel.hidden) {
-      previewPanel.hidden = true;
-      for (const button of previewButtons) button.classList.remove("is-active");
+    if (!available) {
+      if (!previewPanel.hidden) {
+        previewPanel.hidden = true;
+        for (const button of previewButtons) button.classList.remove("is-active");
+      }
+      cancelPreviewWork();
     }
   }
+
+  form._rivuletPreviewRefresh = updatePreviewAvailability;
 
   for (const button of previewButtons) {
     button.addEventListener("click", () => {
@@ -1566,20 +1551,37 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
       const isHidden = previewPanel.hidden;
       previewPanel.hidden = !isHidden;
       button.classList.toggle("is-active", isHidden);
-      if (isHidden) updatePreview();
+      if (isHidden) {
+        schedulePreview(0);
+      } else {
+        cancelPreviewWork();
+      }
     });
   }
 
-  textarea.addEventListener("input", () => {
-    if (previewPanel.hidden) return;
-    clearTimeout(previewTimer);
-    previewTimer = setTimeout(updatePreview, 150);
-  });
+  const scheduleVisiblePreview = () => {
+    if (!previewPanel.hidden && isMarkdownContext()) {
+      schedulePreview();
+    }
+  };
 
-  modeField?.addEventListener("change", updatePreviewAvailability);
-  syntaxField?.addEventListener("change", updatePreviewAvailability);
+  if (editor) {
+    editor.on("change", scheduleVisiblePreview);
+  }
+  textarea.addEventListener("input", scheduleVisiblePreview);
+
+  modeField?.addEventListener("change", () => {
+    updatePreviewAvailability();
+    scheduleVisiblePreview();
+  });
+  syntaxField?.addEventListener("change", () => {
+    updatePreviewAvailability();
+    scheduleVisiblePreview();
+  });
   encryptToggle?.addEventListener("change", () => {
-    if (isEncryptedContext() && !previewPanel.hidden) updatePreview();
+    if (!previewPanel.hidden && isMarkdownContext()) {
+      schedulePreview(0);
+    }
   });
   updatePreviewAvailability();
 }
@@ -1628,7 +1630,7 @@ document.addEventListener("change", (event) => {
   if (container.dataset.editKey) {
     body.set("key", container.dataset.editKey);
   }
-  fetch(toggleUrl, { method: "POST", body })
+  fetch(toggleUrl, { method: "POST", body, credentials: "same-origin" })
     .then((response) => {
       if (!response.ok) throw new Error("toggle failed");
       return response.json();
@@ -1876,7 +1878,8 @@ for (const form of forms) {
     event.preventDefault();
     submitting = true;
     (async () => {
-      const plaintext = textarea.value;
+      const editor = form._rivuletEditor;
+      const plaintext = editor && typeof editor.getValue === "function" ? editor.getValue() : textarea.value;
       const key = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
       const keyB64Url = base64UrlEncode(await crypto.subtle.exportKey("raw", key));
       const ciphertext = await encryptToPayload(plaintext, key);
