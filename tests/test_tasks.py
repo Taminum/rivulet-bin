@@ -34,6 +34,8 @@ TASK_CASES = {
     "html_pre_ignored": "<pre>\n- [ ] example\n</pre>\n\n- [ ] real",
     "html_code_ignored": "<code>\n- [ ] example\n</code>\n\n- [ ] real",
     "inline_code_html_tag": "Use `<pre>` for code\n\n- [ ] real",
+    "unclosed_html_code_tag": "Use <code> for code\n\n- [ ] real",
+    "unclosed_html_pre_tag": "Use <pre> in prose\n\n- [ ] real",
 }
 
 
@@ -75,6 +77,9 @@ def test_parse_render_toggle_share_one_index_model(name):
         assert "- [ ] example" in rendered
     if name == "inline_code_html_tag":
         assert len(items) == 1
+    if name in {"unclosed_html_code_tag", "unclosed_html_pre_tag"}:
+        assert len(items) == 1
+        assert items[0].line_index == 2
 
     for item in items:
         result = toggle_task_item(content, item.index)
@@ -138,6 +143,131 @@ def test_raw_html_code_blocks_are_not_toggled(client):
     row = get_paste_row(slug)
     assert row is not None
     assert row.content == "<pre>\n- [ ] example\n</pre>\n\n- [x] real"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "Use <code> for code\n\n- [ ] real",
+        "Use <pre> in prose\n\n- [ ] real",
+    ],
+)
+def test_unclosed_inline_html_tag_does_not_hide_later_checklists(client, content):
+    items = parse_task_items(content)
+    assert len(items) == 1
+    assert items[0].line_index == 2
+    rendered = str(render_markdown(content))
+    assert [(index, checked) for index, checked, _ in _checkbox_states(rendered)] == [(0, False)]
+    note_html = str(_note_rich_html(content))
+    assert [(index, checked) for index, checked, _ in _checkbox_states(note_html)] == [(0, False)]
+    toggled, checked = toggle_task_item(content, 0)
+    assert checked is True
+    assert toggled.endswith("- [x] real")
+    restored, checked = toggle_task_item(toggled, 0)
+    assert restored == content
+    assert checked is False
+
+    published = publish_paste(
+        client,
+        content=content,
+        custom_slug="unclosed-inline-html-tasks",
+        syntax="markdown",
+        mode="markdown",
+    )
+    slug, key = edit_key_from_success(published)
+    view = client.get(f"/{slug}", params={"key": key})
+    assert view.status_code == 200
+    assert [index for index, _, _ in _checkbox_states(view.text)] == [0]
+    csrf = csrf_for(client, "/")
+    response = client.post(
+        f"/toggle/{slug}",
+        data={"task_index": 0, "key": key, "csrf_token": csrf},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"checked": True}
+    row = get_paste_row(slug)
+    assert row is not None
+    assert row.content == content.replace("- [ ] real", "- [x] real")
+
+
+def test_truncated_note_preview_uses_full_note_task_indices():
+    content = "- [ ] real\n<pre>\n- [ ] example\nline\nline\nline\n</pre>\n- [ ] after"
+    full_items = parse_task_items(content)
+    assert [(item.index, item.line_index) for item in full_items] == [(0, 0), (1, 7)]
+    full_html = str(_note_rich_html(content))
+    assert [(index, checked) for index, checked, _ in _checkbox_states(full_html)] == [
+        (0, False),
+        (1, False),
+    ]
+
+    preview_html = str(_note_preview_html(content))
+    assert [(index, checked) for index, checked, _ in _checkbox_states(preview_html)] == [(0, False)]
+    assert "example" in preview_html
+    assert "data-task-index=\"1\"" not in preview_html
+
+
+def test_bare_cr_line_endings_keep_task_indices_in_sync(client):
+    content = "- [ ] a\r- [ ] b"
+    items = parse_task_items(content)
+    assert [(item.line_index, item.checked) for item in items] == [(0, False), (1, False)]
+    assert toggle_task_item(content, 1) == ("- [ ] a\r- [x] b", True)
+
+    rendered = str(render_markdown(content))
+    assert [(index, checked) for index, checked, _ in _checkbox_states(rendered)] == [
+        (0, False),
+        (1, False),
+    ]
+    note_html = str(_note_rich_html(content))
+    assert [(index, checked) for index, checked, _ in _checkbox_states(note_html)] == [
+        (0, False),
+        (1, False),
+    ]
+
+    toggled, checked = toggle_task_item(content, 1)
+    assert checked is True
+    assert [(index, checked) for index, checked, _ in _checkbox_states(str(render_markdown(toggled)))] == [
+        (0, False),
+        (1, True),
+    ]
+    assert [(index, checked) for index, checked, _ in _checkbox_states(str(_note_rich_html(toggled)))] == [
+        (0, False),
+        (1, True),
+    ]
+
+    mixed = "- [ ] a\r\n- [x] b\r- [ ] c\n- [ ] d"
+    assert [(item.line_index, item.checked) for item in parse_task_items(mixed)] == [
+        (0, False),
+        (1, True),
+        (2, False),
+        (3, False),
+    ]
+    assert toggle_task_item(mixed, 2) == ("- [ ] a\r\n- [x] b\r- [x] c\n- [ ] d", True)
+
+    register_user(client, "crnoteuser")
+    csrf = csrf_for(client, "/")
+    created = client.post(
+        "/account/notes",
+        data={"title": "CR Tasks", "content": content, "tags": "", "csrf_token": csrf},
+        follow_redirects=False,
+    )
+    assert created.status_code == 303
+    with SessionLocal() as session:
+        note = session.scalar(select(Note).where(Note.content == content))
+        assert note is not None
+        note_id = note.id
+    account = client.get("/account?tab=notes")
+    assert account.status_code == 200
+    assert [index for index, _, _ in _checkbox_states(account.text)] == [0, 1, 0, 1]
+    response = client.post(
+        f"/account/notes/{note_id}/toggle",
+        data={"task_index": 1, "csrf_token": csrf},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"checked": True}
+    with SessionLocal() as session:
+        note = session.get(Note, note_id)
+        assert note is not None
+        assert note.content == "- [ ] a\r- [x] b"
 
 
 def test_nested_checklist_toggle_does_not_touch_neighbours():
