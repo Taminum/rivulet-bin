@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html as html_module
 import re
 import secrets
 from dataclasses import dataclass
@@ -257,11 +258,46 @@ def render_task_tokens(html: str, nonce: str | None) -> str:
     return LI_WITH_TASK_INPUT_RE.sub(_mark_li, rendered)
 
 
+_TASK_CHECKBOX_TAG_RE = re.compile(
+    r'<input type="checkbox" class="task-checkbox"[^>]*>', re.IGNORECASE
+)
+
+
+def _add_task_checkbox_labels(html: str) -> str:
+    if 'class="task-checkbox"' not in html:
+        return html
+    pieces: list[str] = []
+    position = 0
+    for match in _TASK_CHECKBOX_TAG_RE.finditer(html):
+        tag = match.group(0)
+        if "aria-label=" in tag:
+            continue
+        tail = html[match.end():]
+        stop = len(tail)
+        for stopper in ("</li>", "<ul", "<ol"):
+            index = tail.find(stopper)
+            if index != -1 and index < stop:
+                stop = index
+        text = html_module.unescape(re.sub(r"<[^>]+>", " ", tail[:stop]))
+        text = " ".join(text.split()) or "Task"
+        if len(text) > 100:
+            text = text[:99].rstrip() + "…"
+        label = html_module.escape(text, quote=True)
+        pieces.append(html[position:match.start()])
+        pieces.append(tag[:-1] + f' aria-label="{label}">')
+        position = match.end()
+    if not pieces:
+        return html
+    pieces.append(html[position:])
+    return "".join(pieces)
+
+
 def apply_task_editability(html: str, editable: bool) -> str:
     if editable:
-        return TASK_CHECKBOX_INPUT_RE.sub(lambda match: match.group(1) + ">", html)
+        result = TASK_CHECKBOX_INPUT_RE.sub(lambda match: match.group(1) + ">", html)
+    else:
+        def _ensure_disabled(match: re.Match) -> str:
+            return match.group(1) + (match.group(2) or " disabled") + ">"
 
-    def _ensure_disabled(match: re.Match) -> str:
-        return match.group(1) + (match.group(2) or " disabled") + ">"
-
-    return TASK_CHECKBOX_INPUT_RE.sub(_ensure_disabled, html)
+        result = TASK_CHECKBOX_INPUT_RE.sub(_ensure_disabled, html)
+    return _add_task_checkbox_labels(result)

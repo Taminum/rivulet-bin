@@ -1370,3 +1370,34 @@ def client_messages(language: str) -> dict[str, object]:
         "copiedState": translate(language, "common.copied_state"),
         "unchangedLines": translate(language, "revisions.unchanged_lines"),
     }
+
+
+TRANSLATIONS["en"].update(
+    {
+        "error.bad_request_title": "Bad request",
+        "error.bad_request_message": "The request could not be processed. Check the form fields and try again.",
+        "error.forbidden_title": "Access denied",
+        "error.forbidden_message": "You don't have permission to open this page or perform this action.",
+        "error.not_found_title": "Not found",
+        "error.not_found_message": "This page or material does not exist, has expired, or the link is incomplete.",
+        "error.gone_title": "No longer available",
+        "error.gone_message": "This material has expired or been removed.",
+        "error.request_failed_title": "Something went wrong",
+        "error.request_failed_message": "The request could not be completed. Please try again.",
+    }
+)
+
+TRANSLATIONS["ru"].update(
+    {
+        "error.bad_request_title": "Некорректный запрос",
+        "error.bad_request_message": "Запрос не удалось обработать. Проверьте поля формы и попробуйте снова.",
+        "error.forbidden_title": "Доступ запрещён",
+        "error.forbidden_message": "У вас нет прав открыть эту страницу или выполнить это действие.",
+        "error.not_found_title": "Не найдено",
+        "error.not_found_message": "Страница или материал не существует, истёк или ссылка неполная.",
+        "error.gone_title": "Больше недоступно",
+        "error.gone_message": "Материал истёк или был удалён.",
+        "error.request_failed_title": "Что-то пошло не так",
+        "error.request_failed_message": "Запрос не удалось выполнить. Попробуйте ещё раз.",
+    }
+)

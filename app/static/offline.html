@@ -6,27 +6,58 @@
     <meta name="robots" content="noindex, nofollow">
     <title>Rivulet Bin — offline</title>
     <style>
-        :root { color-scheme: dark light; }
+        :root {
+            color-scheme: dark light;
+            --bg: #10171b;
+            --panel: #192327;
+            --line: rgba(233, 238, 238, .09);
+            --ink: #e9eeee;
+            --soft: #93a0a5;
+            --accent: #e8855a;
+        }
+        @media (prefers-color-scheme: light) {
+            :root {
+                --bg: #edf1f0;
+                --panel: #f9fbfa;
+                --line: rgba(19, 26, 29, .10);
+                --ink: #131a1d;
+                --soft: #546066;
+                --accent: #b4531f;
+            }
+        }
         body {
             margin: 0;
             min-height: 100vh;
             display: grid;
             place-items: center;
-            background: #08090a;
-            color: #f4f1ea;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background: var(--bg);
+            color: var(--ink);
+            font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
             padding: 24px;
         }
         main {
             max-width: 32rem;
-            border: 1px solid #2a2633;
-            border-radius: 16px;
-            background: #121017;
-            padding: 28px;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            background: var(--panel);
+            padding: 26px 28px;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, .35);
         }
-        h1 { margin: 0 0 12px; font-size: 1.35rem; }
-        p { margin: 0 0 12px; line-height: 1.55; color: #c9c2d6; }
-        a { color: #caa155; }
+        h1 {
+            margin: 0 0 10px;
+            font-size: 20px;
+            font-weight: 600;
+        }
+        p {
+            margin: 0 0 10px;
+            font-size: 13px;
+            line-height: 1.55;
+            color: var(--soft);
+        }
+        a {
+            color: var(--accent);
+            font-weight: 500;
+        }
     </style>
 </head>
 <body>
