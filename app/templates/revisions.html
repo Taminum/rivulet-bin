@@ -1,50 +1,12 @@
-{% extends "base.html" %}
+{% extends "revision_workbench.html" %}
 
-{% block content %}
-<section class="page-titlebar">
-    <div>
-        <p class="eyebrow">{{ t("common.changes") }}</p>
-        <h1>{{ paste.title or paste.slug }}</h1>
-        <p class="meta-line">
-            <span>{{ t("revisions.revision_count", count=revision_count) }}</span>
-            <span>{{ t("common.created_by", user=creator_label) }}</span>
-            <span>{{ t("common.updated_at", date=(paste.updated_at.strftime('%Y-%m-%d %H:%M') if paste.updated_at else t('common.just_now'))) }}</span>
-        </p>
-    </div>
-    <div class="view-actions">
-        <a class="button secondary" href="{{ current_view_url }}">{{ t("common.current") }}</a>
-        <a class="button secondary" href="{{ current_edit_url }}">{{ t("common.edit") }}</a>
-        <a class="button secondary" href="/">{{ t("common.new_paste") }}</a>
-    </div>
-</section>
+{% block revision_crumb %}{{ t("revisions.history_title") }}{% endblock %}
 
-<section class="surface surface-narrow revisions-shell">
-    {% if revision_entries %}
-    <div class="revisions-list">
-        {% for item in revision_entries %}
-        {% set revision = item.revision %}
-        <article class="revision-card">
-            <div class="revision-main">
-                <strong>v{{ revision.revision_number }}</strong>
-                <span>{{ revision.title or paste.slug }}</span>
-            </div>
-            <div class="revision-meta">
-                <span>{{ item.event_label }}</span>
-                <span>{{ '@' ~ revision.editor.username if revision.editor else t("common.guest") }}</span>
-                <span>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') if revision.created_at else t("common.just_now") }}</span>
-            </div>
-            <div class="revision-snippet">
-                {{ revision.syntax|upper }} · {{ item.view_mode_label }}
-            </div>
-            <div class="revision-actions">
-                <a class="button secondary" href="{{ item.snapshot_url }}">{{ t("revisions.open_snapshot") }}</a>
-                <a class="button secondary" href="{{ item.compare_url }}">{{ t("common.compare") }}</a>
-            </div>
-        </article>
-        {% endfor %}
-    </div>
-    {% else %}
-    <p class="history-empty">{{ t("revisions.no_revisions") }}</p>
-    {% endif %}
-</section>
+{% block revision_heading %}{{ t("revisions.history_title") }}: {{ paste.title or paste.slug }}{% endblock %}
+
+{% block revision_meta %}
+{% if has_workbench %}
+<span class="sep" aria-hidden="true">·</span>
+<span>{{ base_head.label }} → {{ target_head.label }}</span>
+{% endif %}
 {% endblock %}

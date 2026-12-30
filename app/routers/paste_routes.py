@@ -116,16 +116,19 @@ from app.services import (
     _resolve_expiry,
     _resolve_language,
     _resolve_pygments_theme,
+    _resolve_view_syntax,
     _revision_compare_url,
     _revision_event_label,
     _revision_snapshot_url,
     _validate_editor_options,
     _viewer_mode_label,
+    _viewer_syntax_label,
     templates,
 )
 from app.tags import format_tags_input, normalize_tags, paste_tags, serialize_tags
 from urllib.parse import urlencode
 from app.rendering import pygments_theme_css
+from app.revision_diff import build_revision_diff, encode_revision_diff
 
 
 router = APIRouter()
@@ -992,6 +995,343 @@ def delete_paste_with_key(
     remove_history_slug(response, request, deleted_slug)
     return response
 
+def _revision_timestamp(value, language: str) -> str:
+    if value is None:
+        return translate(language, "common.just_now")
+    return value.strftime("%Y-%m-%d %H:%M")
+
+
+def _revision_rendered_markdown(
+    content: str,
+    view_mode: str,
+    session: Session,
+    current_user: User | None,
+    key: str | None,
+    language: str,
+):
+    if view_mode != "markdown":
+        return None
+    rendered = render_markdown(content)
+    rendered = apply_wiki_links(rendered, session, current_user, key, language=language)
+    return apply_task_lists(rendered, False)
+
+
+def _revision_compare_url_with(
+    request: Request,
+    paste: Paste,
+    base_number: int,
+    target_number: int | None,
+    current_user: User | None,
+    key: str | None,
+) -> str:
+    url = _revision_compare_url(request, paste, base_number, current_user, key)
+    if target_number is None:
+        return url
+    separator = "&" if "?" in url else "?"
+    return f"{url}{separator}{urlencode({'with': target_number})}"
+
+
+def _revision_entries(
+    request: Request,
+    paste: Paste,
+    revisions: list[PasteRevision],
+    *,
+    selected_number: int | None,
+    current_user: User | None,
+    key: str | None,
+    language: str,
+) -> list[dict[str, object]]:
+    latest_number = revisions[0].revision_number if revisions else 0
+    entries: list[dict[str, object]] = []
+    for revision in revisions:
+        entries.append(
+            {
+                "revision": revision,
+                "number": revision.revision_number,
+                "is_latest": revision.revision_number == latest_number,
+                "is_selected": revision.revision_number == selected_number,
+                "snapshot_url": _revision_snapshot_url(request, paste, revision.revision_number, current_user, key),
+                "compare_url": _revision_compare_url(request, paste, revision.revision_number, current_user, key),
+                "event_label": _revision_event_label(revision.event, language),
+                "view_mode_label": _viewer_mode_label(revision.view_mode, language),
+                "editor_label": _profile_user_label(revision.editor, language),
+                "created_display": _revision_timestamp(revision.created_at, language),
+            }
+        )
+    return entries
+
+
+def _revision_workbench_context(
+    request: Request,
+    session: Session,
+    paste: Paste,
+    revisions: list[PasteRevision],
+    *,
+    base_revision: PasteRevision,
+    target_revision: PasteRevision | None,
+    current_user: User | None,
+    key: str | None,
+    language: str,
+) -> dict[str, object]:
+    latest_number = revisions[0].revision_number if revisions else base_revision.revision_number
+    base_number = base_revision.revision_number
+    base_content = base_revision.content
+    if target_revision is None:
+        target_content = paste.content
+        target_number = latest_number
+        target_is_current = True
+        target_view_mode = paste.view_mode
+        target_date = paste.updated_at
+        target_author = _profile_user_label(paste.last_editor or paste.creator, language)
+        target_label = f"{translate(language, 'common.current')} · v{latest_number}"
+    else:
+        target_content = target_revision.content
+        target_number = target_revision.revision_number
+        target_is_current = False
+        target_view_mode = target_revision.view_mode
+        target_date = target_revision.created_at
+        target_author = _profile_user_label(target_revision.editor, language)
+        target_label = translate(language, "revisions.snapshot_eyebrow", number=target_number)
+
+    diff = build_revision_diff(base_content, target_content)
+    base_date = _revision_timestamp(base_revision.created_at, language)
+    base_author = _profile_user_label(base_revision.editor, language)
+    target_date_display = _revision_timestamp(target_date, language)
+
+    preview_panels: list[dict[str, object]] = []
+    base_markdown = _revision_rendered_markdown(
+        base_content, base_revision.view_mode, session, current_user, key, language
+    )
+    if base_markdown is not None:
+        preview_panels.append(
+            {
+                "role": "base",
+                "label": translate(language, "revisions.snapshot_eyebrow", number=base_number),
+                "meta": f"{base_date} · {base_author}",
+                "rendered_markdown": base_markdown,
+            }
+        )
+    target_markdown = _revision_rendered_markdown(
+        target_content, target_view_mode, session, current_user, key, language
+    )
+    if target_markdown is not None:
+        preview_panels.append(
+            {
+                "role": "target",
+                "label": target_label,
+                "meta": f"{target_date_display} · {target_author}",
+                "rendered_markdown": target_markdown,
+            }
+        )
+
+    target_options: list[dict[str, object]] = [
+        {
+            "value": "current",
+            "label": translate(language, "revisions.current_with_version", number=latest_number),
+            "url": _revision_compare_url_with(request, paste, base_number, None, current_user, key),
+            "is_selected": target_is_current,
+        }
+    ]
+    for revision in revisions:
+        number = revision.revision_number
+        if number == latest_number:
+            continue
+        target_options.append(
+            {
+                "value": str(number),
+                "label": f"v{number}",
+                "url": _revision_compare_url_with(request, paste, base_number, number, current_user, key),
+                "is_selected": (not target_is_current) and target_number == number,
+            }
+        )
+
+    return {
+        "revision_entries": _revision_entries(
+            request,
+            paste,
+            revisions,
+            selected_number=base_number,
+            current_user=current_user,
+            key=key,
+            language=language,
+        ),
+        "revision_count": len(revisions),
+        "base_revision": base_revision,
+        "base_number": base_number,
+        "target_number": target_number,
+        "target_is_current": target_is_current,
+        "target_label": target_label,
+        "base_head": {
+            "label": translate(language, "revisions.snapshot_eyebrow", number=base_number),
+            "date": base_date,
+            "author": base_author,
+        },
+        "target_head": {
+            "label": target_label,
+            "date": target_date_display,
+            "author": target_author,
+        },
+        "diff_payload_b64": encode_revision_diff(diff),
+        "diff_stats": diff["stats"],
+        "diff_has_changes": diff["has_changes"],
+        "diff_base_line_count": diff["base_line_count"],
+        "diff_target_line_count": diff["target_line_count"],
+        "preview_panels": preview_panels,
+        "compare_base_url": _revision_compare_url(request, paste, base_number, current_user, key),
+        "target_options": target_options,
+        "compare_summary": (
+            translate(language, "revisions.current_vs", number=base_number)
+            if target_is_current
+            else f"v{base_number} → v{target_number}"
+        ),
+        "snapshot_url": _revision_snapshot_url(request, paste, base_number, current_user, key),
+        "has_workbench": True,
+    }
+
+
+def _revision_share_context(
+    request: Request,
+    settings: Settings,
+    paste: Paste,
+    current_user: User | None,
+    key: str | None,
+    language: str,
+    visibility_value: str,
+    display_syntax: str,
+) -> dict[str, object]:
+    link_key = _private_link_key(paste, current_user, key)
+    can_edit = can_edit_paste(paste, current_user, key)
+    raw_path = _append_key(request.url_for("raw_paste", slug=paste.slug).path, link_key)
+    pdf_path = _append_key(request.url_for("export_pdf", slug=paste.slug).path, link_key)
+    public_path = _append_key(request.url_for("view_paste", slug=paste.slug).path, link_key)
+    share_public_url = build_public_url(request, settings, public_path)
+    share_raw_url = build_public_url(request, settings, raw_path)
+    share_pdf_url = build_public_url(request, settings, pdf_path)
+    share_edit_url = build_public_url(
+        request, settings, request.url_for("edit_paste_form", slug=paste.slug).path
+    )
+    if can_edit:
+        share_edit_url = f"{share_edit_url}?{urlencode({'key': paste.edit_key})}"
+    return {
+        "raw_url": raw_path,
+        "pdf_url": pdf_path,
+        "public_url": share_public_url,
+        "share_title": paste.title or paste.slug,
+        "share_sub": (
+            f"{paste.slug} · {display_syntax} · "
+            f"{translate(language, 'visibility.' + visibility_value)}"
+        ),
+        "share_public_url": share_public_url,
+        "share_raw_url": share_raw_url,
+        "share_pdf_url": share_pdf_url,
+        "share_edit_url": share_edit_url,
+        "share_has_raw": not paste.is_url,
+        "share_has_pdf": True,
+        "share_has_edit": can_edit,
+        "share_encrypted": paste.is_encrypted,
+    }
+
+
+def _revision_page_base_context(
+    request: Request,
+    settings: Settings,
+    paste: Paste,
+    revisions: list[PasteRevision],
+    current_user: User | None,
+    key: str | None,
+    language: str,
+    *,
+    title: str,
+) -> dict[str, object]:
+    latest_number = revisions[0].revision_number if revisions else 0
+    visibility_value = paste_visibility(paste)
+    resolved_syntax = _viewer_syntax_label(
+        paste.syntax,
+        _resolve_view_syntax(paste.content, paste.syntax, paste.view_mode),
+        paste.view_mode,
+    )
+    return _base_context(
+        request,
+        settings,
+        title=title,
+        current_user=current_user,
+        paste=paste,
+        tags=paste_tags(paste),
+        visibility_value=visibility_value,
+        visibility_label=translate(language, f"visibility.{visibility_value}_short"),
+        view_mode_label=_viewer_mode_label(paste.view_mode, language),
+        display_syntax=resolved_syntax,
+        creator_label=_profile_user_label(paste.creator, language),
+        last_editor_label=_profile_user_label(paste.last_editor, language),
+        current_view_url=_paste_view_url(request, paste, current_user, key),
+        current_edit_url=_edit_url(request, paste, current_user, key),
+        revisions_url=_changes_url(request, paste, current_user, key),
+        latest_number=latest_number,
+        revision_count=len(revisions),
+        paste_line_count=max(1, paste.content.count("\n") + 1),
+        paste_char_count=len(paste.content),
+        revision_entries=[],
+        base_revision=None,
+        base_number=0,
+        target_number=latest_number,
+        target_is_current=True,
+        target_label=f"{translate(language, 'common.current')} · v{latest_number}",
+        base_head={"label": "", "date": "", "author": ""},
+        target_head={"label": "", "date": "", "author": ""},
+        diff_payload_b64="",
+        diff_stats={"added": 0, "removed": 0, "modified": 0},
+        diff_has_changes=False,
+        diff_base_line_count=0,
+        diff_target_line_count=0,
+        preview_panels=[],
+        compare_base_url="",
+        target_options=[],
+        compare_summary="",
+        snapshot_url="",
+        has_workbench=False,
+        **_revision_share_context(
+            request,
+            settings,
+            paste,
+            current_user,
+            key,
+            language,
+            visibility_value,
+            resolved_syntax,
+        ),
+    )
+
+
+def _load_revisions(session: Session, paste_id: int) -> list[PasteRevision]:
+    return list(
+        session.scalars(
+            select(PasteRevision)
+            .options(joinedload(PasteRevision.editor))
+            .where(PasteRevision.paste_id == paste_id)
+            .order_by(PasteRevision.revision_number.desc())
+        ).all()
+    )
+
+
+def _resolve_with_revision(
+    session: Session,
+    paste: Paste,
+    revisions: list[PasteRevision],
+    with_value: str | None,
+) -> PasteRevision | None:
+    if not with_value or with_value.strip().lower() == "current":
+        return None
+    try:
+        number = int(with_value.strip())
+    except ValueError:
+        return None
+    if number <= 0:
+        return None
+    if not any(revision.revision_number == number for revision in revisions):
+        return None
+    return _get_revision_or_404(session, paste.id, number)
+
+
 @router.get("/revisions/{slug}", response_class=HTMLResponse, name="revisions_page")
 def revisions_page(
     slug: str,
@@ -1007,39 +1347,72 @@ def revisions_page(
         return _expired_paste_response(request, session, settings, paste, current_user)
     current_language = _resolve_language(request, current_user)
 
-    revisions = session.scalars(
-        select(PasteRevision)
-        .options(joinedload(PasteRevision.editor))
-        .where(PasteRevision.paste_id == paste.id)
-        .order_by(PasteRevision.revision_number.desc())
-    ).all()
-    revision_entries = [
-        {
-            "revision": revision,
-            "snapshot_url": _revision_snapshot_url(request, paste, revision.revision_number, current_user, key),
-            "compare_url": _revision_compare_url(request, paste, revision.revision_number, current_user, key),
-            "event_label": _revision_event_label(revision.event, current_language),
-            "view_mode_label": _viewer_mode_label(revision.view_mode, current_language),
-        }
-        for revision in revisions
-    ]
-
-    return templates.TemplateResponse(
-        request=request,
-        name="revisions.html",
-        context=_base_context(
-            request,
-            settings,
-            title=f"{translate(current_language, 'common.changes')} {paste.slug}",
-            current_user=current_user,
-            paste=paste,
-            revision_entries=revision_entries,
-            revision_count=len(revisions),
-            current_edit_url=_edit_url(request, paste, current_user, key),
-            current_view_url=_paste_view_url(request, paste, current_user, key),
-            creator_label=_profile_user_label(paste.creator, current_language),
-        ),
+    revisions = _load_revisions(session, paste.id)
+    context = _revision_page_base_context(
+        request,
+        settings,
+        paste,
+        revisions,
+        current_user,
+        key,
+        current_language,
+        title=f"{translate(current_language, 'common.changes')} {paste.slug}",
     )
+    if revisions:
+        base_revision = revisions[1] if len(revisions) > 1 else revisions[0]
+        context.update(
+            _revision_workbench_context(
+                request,
+                session,
+                paste,
+                revisions,
+                base_revision=base_revision,
+                target_revision=None,
+                current_user=current_user,
+                key=key,
+                language=current_language,
+            )
+        )
+    return templates.TemplateResponse(request=request, name="revisions.html", context=context)
+
+
+@router.get("/revisions/{slug}/compare", response_class=HTMLResponse, name="revision_compare_by_base")
+def revision_compare_by_base(
+    slug: str,
+    request: Request,
+    key: str | None = Query(default=None),
+    base: int | None = Query(default=None),
+    with_: str | None = Query(default=None, alias="with"),
+    session: Session = Depends(get_session),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    paste = _get_paste_or_404(session, slug)
+    current_user = get_current_user(request, session, settings)
+    _assert_can_edit_paste(paste, key, current_user)
+    if is_paste_expired(paste):
+        return _expired_paste_response(request, session, settings, paste, current_user)
+
+    revisions = _load_revisions(session, paste.id)
+    if not revisions:
+        return RedirectResponse(
+            url=_changes_url(request, paste, current_user, key),
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+    if base is not None and base > 0:
+        base_revision = _get_revision_or_404(session, paste.id, base)
+    else:
+        base_revision = revisions[1] if len(revisions) > 1 else revisions[0]
+    url = _revision_compare_url(request, paste, base_revision.revision_number, current_user, key)
+    if with_ and with_.strip().lower() != "current":
+        try:
+            with_number = int(with_.strip())
+        except ValueError:
+            with_number = None
+        if with_number is not None and with_number > 0:
+            separator = "&" if "?" in url else "?"
+            url = f"{url}{separator}{urlencode({'with': with_number})}"
+    return RedirectResponse(url=url, status_code=status.HTTP_303_SEE_OTHER)
+
 
 @router.get("/revisions/{slug}/{revision_number}/compare", response_class=HTMLResponse, name="revision_compare")
 def revision_compare(
@@ -1047,6 +1420,7 @@ def revision_compare(
     revision_number: int,
     request: Request,
     key: str | None = Query(default=None),
+    with_: str | None = Query(default=None, alias="with"),
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
@@ -1057,37 +1431,35 @@ def revision_compare(
         return _expired_paste_response(request, session, settings, paste, current_user)
 
     revision = _get_revision_or_404(session, paste.id, revision_number)
+    revisions = _load_revisions(session, paste.id)
+    target_revision = _resolve_with_revision(session, paste, revisions, with_)
     current_language = _resolve_language(request, current_user)
-    current_panel = _build_content_view(paste.content, paste.syntax, paste.view_mode, language=current_language)
-    revision_panel = _build_content_view(revision.content, revision.syntax, revision.view_mode, language=current_language)
-    for panel in (current_panel, revision_panel):
-        if panel["rendered_markdown"]:
-            panel["rendered_markdown"] = apply_task_lists(
-                apply_wiki_links(panel["rendered_markdown"], session, current_user, key, language=current_language),
-                False,
-            )
 
-    return templates.TemplateResponse(
-        request=request,
-        name="revision_compare.html",
-        context=_base_context(
-            request,
-            settings,
-            title=f"{translate(current_language, 'revisions.compare_title')} {paste.slug} v{revision.revision_number}",
-            current_user=current_user,
-            paste=paste,
-            revision=revision,
-            current_panel=current_panel,
-            revision_panel=revision_panel,
-            current_view_url=_paste_view_url(request, paste, current_user, key),
-            current_edit_url=_edit_url(request, paste, current_user, key),
-            revisions_url=_changes_url(request, paste, current_user, key),
-            snapshot_url=_revision_snapshot_url(request, paste, revision.revision_number, current_user, key),
-            revision_editor_label=_profile_user_label(revision.editor, current_language),
-            revision_event_label=_revision_event_label(revision.event, current_language),
-            current_last_editor_label=_profile_user_label(paste.last_editor, current_language),
-        ),
+    context = _revision_page_base_context(
+        request,
+        settings,
+        paste,
+        revisions,
+        current_user,
+        key,
+        current_language,
+        title=f"{translate(current_language, 'revisions.compare_title')} {paste.slug} v{revision.revision_number}",
     )
+    context.update(
+        _revision_workbench_context(
+            request,
+            session,
+            paste,
+            revisions,
+            base_revision=revision,
+            target_revision=target_revision,
+            current_user=current_user,
+            key=key,
+            language=current_language,
+        )
+    )
+    return templates.TemplateResponse(request=request, name="revision_compare.html", context=context)
+
 
 @router.get("/revisions/{slug}/{revision_number}", response_class=HTMLResponse, name="revision_view")
 def revision_view(
@@ -1106,7 +1478,14 @@ def revision_view(
 
     revision = _get_revision_or_404(session, paste.id, revision_number)
     current_language = _resolve_language(request, current_user)
-    revision_view_data = _build_content_view(revision.content, revision.syntax, revision.view_mode, language=current_language)
+    pygments_theme = _resolve_pygments_theme(current_user)
+    revision_view_data = _build_content_view(
+        revision.content,
+        revision.syntax,
+        revision.view_mode,
+        pygments_theme,
+        language=current_language,
+    )
     rendered_markdown = revision_view_data["rendered_markdown"]
     if rendered_markdown:
         rendered_markdown = apply_task_lists(
@@ -1124,17 +1503,36 @@ def revision_view(
             current_user=current_user,
             paste=paste,
             revision=revision,
+            tags=paste_tags(paste),
             compare_url=_revision_compare_url(request, paste, revision.revision_number, current_user, key),
             rendered_markdown=rendered_markdown,
             lines=revision_view_data["lines"],
             resolved_view_syntax=revision_view_data["resolved_view_syntax"],
             line_count=revision_view_data["line_count"],
             content_length=revision_view_data["content_length"],
+            view_mode_label=revision_view_data["view_mode_label"],
+            display_syntax=revision_view_data["display_syntax"],
+            pygments_css=pygments_theme_css(pygments_theme) if not rendered_markdown else "",
             current_view_url=_paste_view_url(request, paste, current_user, key),
             current_edit_url=_edit_url(request, paste, current_user, key),
             revisions_url=_changes_url(request, paste, current_user, key),
             revision_editor_label=_profile_user_label(revision.editor, current_language),
             revision_event_label=_revision_event_label(revision.event, current_language),
+            revision_created_display=_revision_timestamp(revision.created_at, current_language),
+            visibility_value=paste_visibility(paste),
+            visibility_label=translate(
+                current_language, f"visibility.{paste_visibility(paste)}_short"
+            ),
+            **_revision_share_context(
+                request,
+                settings,
+                paste,
+                current_user,
+                key,
+                current_language,
+                paste_visibility(paste),
+                revision_view_data["display_syntax"],
+            ),
         ),
     )
 
