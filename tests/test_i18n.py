@@ -5,7 +5,7 @@ from pathlib import Path
 
 from app.i18n import TRANSLATIONS, client_messages, translate
 from tests.access_utils import csrf_for, register_user
-from tests.helpers import extract_csrf_token, publish_paste, slug_from_success_redirect
+from tests.helpers import publish_paste, slug_from_success_redirect
 
 APP_DIR = Path(__file__).resolve().parent.parent / "app"
 TEMPLATES_DIR = APP_DIR / "templates"
@@ -200,8 +200,8 @@ def test_rendered_pages_have_no_raw_keys_and_are_localized(client):
     assert "Ссылаются на этот документ" in target_view.text
     assert "Referenced by" not in target_view.text
 
-    key_page = client.get(f"/edit/{source_slug}")
-    # Anonymous cannot edit; create an owned paste to inspect the editor in RU.
+    client.get(f"/edit/{source_slug}")
+    # Create another owned paste to inspect the editor in RU.
     owned = publish_paste(client, content="print('hello')\n", title="Owned RU", syntax="python", mode="code")
     owned_slug = slug_from_success_redirect(owned)
     edit_page = client.get(f"/edit/{owned_slug}")

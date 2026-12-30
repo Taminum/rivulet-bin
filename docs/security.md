@@ -184,7 +184,7 @@ usernames are the only account identifier in this self-hosted app.
   prepended. Legacy rows with unsafe schemes are never redirected or rendered
   as active links; the owner sees a warning and can fix them in the editor.
 - Server-side Markdown is rendered with Python-Markdown and sanitized with
-  bleach (tag/attribute/protocol allow-lists). Wiki links are expanded only in
+  nh3 (tag/attribute/URL-scheme allow-lists; script/style content removed). Wiki links are expanded only in
   HTML text nodes outside `<code>`/`<pre>` with escaped labels. The same safe
   renderer is used for paste views, note previews and revision snapshots/compares.
 - The editor live preview (`POST /preview`, CSRF-protected) uses the same

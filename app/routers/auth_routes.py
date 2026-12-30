@@ -28,19 +28,21 @@ from fastapi.responses import (
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.security import (
+    assert_csrf,
+    bump_session_version,
+    check_rate_limit,
+    clear_auth_cookie,
+    clear_history_cookie,
+    client_ip as get_client_ip,
+    current_user as get_current_user,
+    set_auth_cookie,
+    set_preference_cookies,
+)
 from app.services import (
-    _assert_csrf,
-    _bump_session_version,
-    _check_rate_limit,
-    _clear_auth_cookie,
-    _clear_history_cookie,
-    _client_ip,
-    _current_user,
     _normalize_username,
     _render_auth_page,
     _resolve_language,
-    _set_auth_cookie,
-    _set_preference_cookies,
     _validate_registration_form,
 )
 
@@ -55,7 +57,7 @@ def register_form(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     language = _resolve_language(request, current_user)
     target_path = normalize_next_path(next_path)
     if current_user:
@@ -81,15 +83,15 @@ def register(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ):
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     language = _resolve_language(request, current_user)
     target_path = normalize_next_path(next_path)
     if current_user:
         return RedirectResponse(url=target_path, status_code=status.HTTP_303_SEE_OTHER)
 
-    client_ip = _client_ip(request)
-    if not _check_rate_limit(f"register:{client_ip}", limit=5, window=60.0):
+    client_ip = get_client_ip(request)
+    if not check_rate_limit(f"register:{client_ip}", limit=5, window=60.0):
         return _render_auth_page(
             request,
             settings,
@@ -136,8 +138,8 @@ def register(
     session.commit()
 
     response = RedirectResponse(url=target_path, status_code=status.HTTP_303_SEE_OTHER)
-    _set_auth_cookie(response, user, settings, request)
-    _set_preference_cookies(response, user, request)
+    set_auth_cookie(response, user, settings, request)
+    set_preference_cookies(response, user, request)
     return response
 
 @router.get("/login", response_class=HTMLResponse)
@@ -147,7 +149,7 @@ def login_form(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     language = _resolve_language(request, current_user)
     target_path = normalize_next_path(next_path)
     if current_user:
@@ -172,16 +174,16 @@ def login(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ):
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     language = _resolve_language(request, current_user)
     target_path = normalize_next_path(next_path)
     if current_user:
         return RedirectResponse(url=target_path, status_code=status.HTTP_303_SEE_OTHER)
 
-    client_ip = _client_ip(request)
+    client_ip = get_client_ip(request)
     normalized_username = _normalize_username(username)
-    if not _check_rate_limit(f"login:{client_ip}", limit=10, window=60.0) or not _check_rate_limit(
+    if not check_rate_limit(f"login:{client_ip}", limit=10, window=60.0) or not check_rate_limit(
         f"login-user:{normalized_username}",
         limit=5,
         window=60.0,
@@ -213,8 +215,8 @@ def login(
         )
 
     response = RedirectResponse(url=target_path, status_code=status.HTTP_303_SEE_OTHER)
-    _set_auth_cookie(response, user, settings, request)
-    _set_preference_cookies(response, user, request)
+    set_auth_cookie(response, user, settings, request)
+    set_preference_cookies(response, user, request)
     return response
 
 @router.post("/logout")
@@ -224,11 +226,11 @@ def logout(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is not None:
-        _bump_session_version(session, current_user.id)
+        bump_session_version(session, current_user.id)
     response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
-    _clear_auth_cookie(response, request)
-    _clear_history_cookie(response, request)
+    clear_auth_cookie(response, request)
+    clear_history_cookie(response, request)
     return response

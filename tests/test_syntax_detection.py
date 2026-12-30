@@ -10,7 +10,7 @@ from app.services import (
 )
 from app.syntaxes import SYNTAX_VALUES
 from app.validation import detect_syntax, validate_content
-from tests.access_utils import get_paste_row, new_client
+from tests.access_utils import get_paste_row
 from tests.helpers import extract_csrf_token, publish_paste
 from tests.session_helpers import edit_key_from_success
 

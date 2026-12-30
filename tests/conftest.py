@@ -15,12 +15,12 @@ else:
 os.environ["SECRET_SALT"] = "test-secret-salt-0123456789abcdef0123456789abcdef"
 os.environ["ENVIRONMENT"] = "development"
 
-from fastapi.testclient import TestClient
+from fastapi.testclient import TestClient  # noqa: E402
 
-from app.config import get_settings
-from app.database import Base, engine
-from app.main import app
-from app.services import _rate_limit_store
+from app.config import get_settings  # noqa: E402
+from app.database import Base, engine  # noqa: E402
+from app.main import app  # noqa: E402
+from app.security import _rate_limit_store  # noqa: E402
 
 
 @pytest.fixture(autouse=True)

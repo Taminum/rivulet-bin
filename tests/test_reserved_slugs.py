@@ -7,7 +7,7 @@ from app.database import SessionLocal
 from app.main import app
 from app.models import Paste, User
 from app.rendering import validate_slug
-from app.services import _claim_slug
+from app.lifecycle import claim_slug
 from tests.access_utils import csrf_for, register_user
 from tests.helpers import extract_csrf_token, publish_paste, slug_from_success_redirect
 
@@ -57,12 +57,12 @@ def test_claim_slug_rejects_every_reserved_slug():
     settings = get_settings()
     with SessionLocal() as session:
         for slug in sorted(settings.reserved_slugs):
-            assert _claim_slug(session, settings, slug) is None, slug
-        generated = _claim_slug(session, settings, "")
+            assert claim_slug(session, settings, slug) is None, slug
+        generated = claim_slug(session, settings, "")
         assert generated is not None
         assert generated not in settings.reserved_slugs
         assert validate_slug(generated)
-        assert _claim_slug(session, settings, "fresh-custom-slug") == "fresh-custom-slug"
+        assert claim_slug(session, settings, "fresh-custom-slug") == "fresh-custom-slug"
 
 
 def test_publish_rejects_reserved_custom_slugs(client):

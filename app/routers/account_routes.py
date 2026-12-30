@@ -49,41 +49,43 @@ from fastapi.responses import (
 )
 from sqlalchemy.orm import Session
 
+from app.lifecycle import delete_paste_with_links
+from app.security import (
+    assert_csrf,
+    bump_session_version,
+    check_rate_limit,
+    clear_auth_cookie,
+    clear_history_cookie,
+    current_user as get_current_user,
+    remove_history_slug,
+    set_auth_cookie,
+    set_preference_cookies,
+)
 from app.services import (
-    BOOKMARK_URL_LIMIT,
-    PROFILE_IMPORT_LIMIT,
-    _assert_csrf,
     _bookmark_form_state,
-    _bump_session_version,
     _build_account_redirect_url,
-    _build_profile_export_payload,
     _can_user_delete_paste,
     _can_user_edit_paste,
-    _check_rate_limit,
     _cleanup_expired_paste,
-    _clear_auth_cookie,
-    _clear_history_cookie,
     _coerce_identifier,
-    _current_user,
-    _delete_paste_with_links,
     _delete_user_account,
     _get_bookmark_or_404,
     _get_note_or_404,
     _get_paste_or_404,
-    _import_profile_payload,
     _normalize_account_tab,
-    _normalize_profile_transfer_section,
-    _normalize_tag,
-    _normalize_tags,
     _normalize_url_scheme,
     _note_form_state,
-    _remove_history_slug,
     _render_account_page,
     _resolve_language,
-    _serialize_tags,
-    _set_auth_cookie,
-    _set_preference_cookies,
 )
+from app.tags import normalize_tag, normalize_tags, serialize_tags
+from app.transfer import (
+    PROFILE_IMPORT_LIMIT,
+    build_profile_export_payload,
+    import_profile_payload,
+    normalize_profile_transfer_section,
+)
+from app.urls import BOOKMARK_URL_LIMIT
 
 
 router = APIRouter()
@@ -131,7 +133,7 @@ def account(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
 
@@ -141,7 +143,7 @@ def account(
         settings,
         current_user,
         active_tab=_normalize_account_tab(tab),
-        active_tag=_normalize_tag(tag or ""),
+        active_tag=normalize_tag(tag or ""),
         active_search=q,
         active_created=created,
         active_month=month,
@@ -167,8 +169,8 @@ def update_account_preferences(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=%2Faccount%3Ftab%3Dsettings", status_code=status.HTTP_303_SEE_OTHER)
 
@@ -205,7 +207,7 @@ def update_account_preferences(
 
     redirect_url = _build_account_redirect_url(request, "settings", notice="settings_updated")
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
-    _set_preference_cookies(response, current_user, request)
+    set_preference_cookies(response, current_user, request)
     return response
 
 
@@ -219,13 +221,13 @@ def change_account_password(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=%2Faccount%3Ftab%3Dsettings", status_code=status.HTTP_303_SEE_OTHER)
     current_language = _resolve_language(request, current_user)
 
-    if not _check_rate_limit(f"password:{current_user.id}", limit=5, window=60.0):
+    if not check_rate_limit(f"password:{current_user.id}", limit=5, window=60.0):
         return _render_account_page(
             request,
             session,
@@ -260,10 +262,10 @@ def change_account_password(
     current_user.password_hash = hash_password(new_password)
     session.add(current_user)
     session.commit()
-    new_version = _bump_session_version(session, current_user.id)
+    new_version = bump_session_version(session, current_user.id)
     redirect_url = _build_account_redirect_url(request, "settings", notice="password_updated")
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
-    _set_auth_cookie(response, current_user, settings, request, session_version=new_version)
+    set_auth_cookie(response, current_user, settings, request, session_version=new_version)
     return response
 
 
@@ -276,13 +278,13 @@ def delete_account(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=%2Faccount%3Ftab%3Dsettings", status_code=status.HTTP_303_SEE_OTHER)
     current_language = _resolve_language(request, current_user)
 
-    if not _check_rate_limit(f"account-delete:{current_user.id}", limit=5, window=300.0):
+    if not check_rate_limit(f"account-delete:{current_user.id}", limit=5, window=300.0):
         return _render_account_page(
             request,
             session,
@@ -312,8 +314,8 @@ def delete_account(
 
     _delete_user_account(session, current_user)
     response = RedirectResponse(url="/", status_code=status.HTTP_303_SEE_OTHER)
-    _clear_auth_cookie(response, request)
-    _clear_history_cookie(response, request)
+    clear_auth_cookie(response, request)
+    clear_history_cookie(response, request)
     return response
 
 @router.get("/account/export")
@@ -323,15 +325,15 @@ def export_account_archive(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    current_user = _current_user(request, session, settings)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=%2Faccount%3Ftab%3Dsettings", status_code=status.HTTP_303_SEE_OTHER)
 
-    normalized_section = _normalize_profile_transfer_section(section)
+    normalized_section = normalize_profile_transfer_section(section)
     if normalized_section is None:
         raise HTTPException(status_code=400, detail="Unsupported export section")
 
-    payload = _build_profile_export_payload(session, current_user, normalized_section)
+    payload = build_profile_export_payload(session, current_user, normalized_section)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     filename = f"rivulet-{current_user.username}-{normalized_section}-{timestamp}.json"
     body = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
@@ -347,24 +349,24 @@ def import_account_archive(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=%2Faccount%3Ftab%3Dsettings", status_code=status.HTTP_303_SEE_OTHER)
 
     current_language = _resolve_language(request, current_user)
-    if not _check_rate_limit(f"import:{current_user.id}", limit=5, window=300.0):
+    if not check_rate_limit(f"import:{current_user.id}", limit=5, window=300.0):
         return _render_account_page(
             request,
             session,
             settings,
             current_user,
             active_tab="settings",
-            import_form={"section": _normalize_profile_transfer_section(section) or "all"},
+            import_form={"section": normalize_profile_transfer_section(section) or "all"},
             import_error=translate(current_language, "auth.error_rate_limited"),
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
         )
-    normalized_section = _normalize_profile_transfer_section(section)
+    normalized_section = normalize_profile_transfer_section(section)
     if normalized_section is None:
         return _render_account_page(
             request,
@@ -428,7 +430,7 @@ def import_account_archive(
         )
 
     try:
-        report = _import_profile_payload(session, settings, current_user, payload, normalized_section)
+        report = import_profile_payload(session, settings, current_user, payload, normalized_section)
     except ValueError as exc:
         return _render_account_page(
             request,
@@ -463,7 +465,7 @@ def import_account_archive(
         conflicts=report.conflicts,
     )
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
-    _set_preference_cookies(response, current_user, request)
+    set_preference_cookies(response, current_user, request)
     return response
 
 @router.post("/account/bookmarks")
@@ -482,14 +484,14 @@ def create_bookmark(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
     current_language = _resolve_language(request, current_user)
 
-    normalized_tags = _normalize_tags(tags)
-    normalized_filter_tag = _normalize_tag(filter_tag)
+    normalized_tags = normalize_tags(tags)
+    normalized_filter_tag = normalize_tag(filter_tag)
     normalized_url = _normalize_url_scheme(url)
     cleaned_title = title.strip()[:120]
     cleaned_description = description.strip()
@@ -528,7 +530,7 @@ def create_bookmark(
         title=cleaned_title or None,
         url=normalized_url,
         description=cleaned_description or None,
-        tags_json=_serialize_tags(normalized_tags),
+        tags_json=serialize_tags(normalized_tags),
     )
     session.add(bookmark)
     session.commit()
@@ -562,15 +564,15 @@ def update_bookmark(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
     current_language = _resolve_language(request, current_user)
 
     bookmark = _get_bookmark_or_404(session, bookmark_id, current_user)
-    normalized_tags = _normalize_tags(tags)
-    normalized_filter_tag = _normalize_tag(filter_tag)
+    normalized_tags = normalize_tags(tags)
+    normalized_filter_tag = normalize_tag(filter_tag)
     normalized_url = _normalize_url_scheme(url)
     cleaned_title = title.strip()[:120]
     cleaned_description = description.strip()
@@ -608,7 +610,7 @@ def update_bookmark(
     bookmark.title = cleaned_title or None
     bookmark.url = normalized_url
     bookmark.description = cleaned_description or None
-    bookmark.tags_json = _serialize_tags(normalized_tags)
+    bookmark.tags_json = serialize_tags(normalized_tags)
     bookmark.updated_at = datetime.now(timezone.utc)
     session.add(bookmark)
     session.commit()
@@ -640,16 +642,16 @@ def update_account_bookmark_tags(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
 
     bookmark = _get_bookmark_or_404(session, bookmark_id, current_user)
-    normalized_tags = _normalize_tags(tags)
-    normalized_filter_tag = _normalize_tag(filter_tag)
+    normalized_tags = normalize_tags(tags)
+    normalized_filter_tag = normalize_tag(filter_tag)
 
-    bookmark.tags_json = _serialize_tags(normalized_tags)
+    bookmark.tags_json = serialize_tags(normalized_tags)
     bookmark.updated_at = datetime.now(timezone.utc)
     session.add(bookmark)
     session.commit()
@@ -680,13 +682,13 @@ def delete_account_bookmark(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
 
     bookmark = _get_bookmark_or_404(session, bookmark_id, current_user)
-    normalized_filter_tag = _normalize_tag(filter_tag)
+    normalized_filter_tag = normalize_tag(filter_tag)
     session.delete(bookmark)
     session.commit()
 
@@ -717,14 +719,14 @@ def create_note(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
     current_language = _resolve_language(request, current_user)
 
-    normalized_tags = _normalize_tags(tags)
-    normalized_filter_tag = _normalize_tag(filter_tag)
+    normalized_tags = normalize_tags(tags)
+    normalized_filter_tag = normalize_tag(filter_tag)
     cleaned_title = title.strip()[:120]
     note_content = content
 
@@ -758,7 +760,7 @@ def create_note(
         user_id=current_user.id,
         title=cleaned_title or None,
         content=note_content,
-        tags_json=_serialize_tags(normalized_tags),
+        tags_json=serialize_tags(normalized_tags),
     )
     session.add(note)
     session.commit()
@@ -791,15 +793,15 @@ def update_note(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
     current_language = _resolve_language(request, current_user)
 
     note = _get_note_or_404(session, note_id, current_user)
-    normalized_tags = _normalize_tags(tags)
-    normalized_filter_tag = _normalize_tag(filter_tag)
+    normalized_tags = normalize_tags(tags)
+    normalized_filter_tag = normalize_tag(filter_tag)
     cleaned_title = title.strip()[:120]
     note_content = content
 
@@ -832,7 +834,7 @@ def update_note(
 
     note.title = cleaned_title or None
     note.content = note_content
-    note.tags_json = _serialize_tags(normalized_tags)
+    note.tags_json = serialize_tags(normalized_tags)
     note.updated_at = datetime.now(timezone.utc)
     session.add(note)
     session.commit()
@@ -864,16 +866,16 @@ def update_account_note_tags(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
 
     note = _get_note_or_404(session, note_id, current_user)
-    normalized_tags = _normalize_tags(tags)
-    normalized_filter_tag = _normalize_tag(filter_tag)
+    normalized_tags = normalize_tags(tags)
+    normalized_filter_tag = normalize_tag(filter_tag)
 
-    note.tags_json = _serialize_tags(normalized_tags)
+    note.tags_json = serialize_tags(normalized_tags)
     note.updated_at = datetime.now(timezone.utc)
     session.add(note)
     session.commit()
@@ -899,8 +901,8 @@ def toggle_account_note_task(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ):
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         raise HTTPException(status_code=403, detail="Not allowed")
 
@@ -931,13 +933,13 @@ def delete_account_note(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
 
     note = _get_note_or_404(session, note_id, current_user)
-    normalized_filter_tag = _normalize_tag(filter_tag)
+    normalized_filter_tag = normalize_tag(filter_tag)
     session.delete(note)
     session.commit()
 
@@ -968,8 +970,8 @@ def update_account_tags(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
 
@@ -980,10 +982,10 @@ def update_account_tags(
         _cleanup_expired_paste(session, paste)
         raise HTTPException(status_code=404, detail="Paste not found or expired")
 
-    normalized_tags = _normalize_tags(tags)
-    normalized_filter_tag = _normalize_tag(filter_tag)
+    normalized_tags = normalize_tags(tags)
+    normalized_filter_tag = normalize_tag(filter_tag)
 
-    paste.tags_json = _serialize_tags(normalized_tags)
+    paste.tags_json = serialize_tags(normalized_tags)
     paste.last_editor_id = current_user.id
     paste.updated_at = datetime.now(timezone.utc)
     session.add(paste)
@@ -1015,8 +1017,8 @@ def delete_account_paste(
     session: Session = Depends(get_session),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
-    _assert_csrf(request, csrf_token)
-    current_user = _current_user(request, session, settings)
+    assert_csrf(request, csrf_token)
+    current_user = get_current_user(request, session, settings)
     if current_user is None:
         return RedirectResponse(url="/login?next=/account", status_code=status.HTTP_303_SEE_OTHER)
 
@@ -1025,8 +1027,8 @@ def delete_account_paste(
         raise HTTPException(status_code=403, detail="You can only delete your own paste")
 
     deleted_slug = paste.slug
-    normalized_filter_tag = _normalize_tag(filter_tag)
-    _delete_paste_with_links(session, paste)
+    normalized_filter_tag = normalize_tag(filter_tag)
+    delete_paste_with_links(session, paste)
 
     redirect_url = _build_account_redirect_url(
         request,
@@ -1039,5 +1041,5 @@ def delete_account_paste(
         page=_coerce_identifier(filter_page),
     )
     response = RedirectResponse(url=redirect_url, status_code=status.HTTP_303_SEE_OTHER)
-    _remove_history_slug(response, request, deleted_slug)
+    remove_history_slug(response, request, deleted_slug)
     return response

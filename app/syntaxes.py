@@ -68,3 +68,13 @@ SYNTAX_OPTIONS: tuple[tuple[str, str | None, str], ...] = (
 )
 
 SYNTAX_VALUES: tuple[str, ...] = tuple(value for value, _key, _label in SYNTAX_OPTIONS)
+
+MODE_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("auto", "Auto"),
+    ("code", "Code / notes"),
+    ("markdown", "Markdown"),
+    ("link", "Short link"),
+)
+
+VALID_SYNTAX_VALUES = frozenset(SYNTAX_VALUES)
+VALID_MODE_VALUES = frozenset(value for value, _label in MODE_OPTIONS)

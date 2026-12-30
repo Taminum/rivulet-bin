@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app.database import SessionLocal
 from app.models import Paste
 from app.routers.paste_routes import _sanitize_pdf_text
-from tests.access_utils import get_paste_row, new_client, set_expire_at
+from tests.access_utils import get_paste_row, set_expire_at
 from tests.helpers import publish_paste
 from tests.session_helpers import edit_key_from_success
 

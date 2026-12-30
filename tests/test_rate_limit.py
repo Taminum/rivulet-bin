@@ -4,7 +4,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-import app.services as services
+import app.security as security
 from app.auth import DUMMY_PASSWORD_HASH
 from app.main import app
 from tests.session_helpers import login_user, register_user
@@ -12,33 +12,33 @@ from tests.session_helpers import login_user, register_user
 
 def test_prune_stale_rate_limit_keys():
     now = time.time()
-    services._rate_limit_store.clear()
-    services._rate_limit_windows.clear()
-    services._rate_limit_store["stale:key"] = [now - 120]
-    services._rate_limit_windows["stale:key"] = 60.0
-    services._rate_limit_store["fresh:key"] = [now - 5]
-    services._rate_limit_windows["fresh:key"] = 60.0
-    services._rate_limit_windows["orphan:key"] = 60.0
+    security._rate_limit_store.clear()
+    security._rate_limit_windows.clear()
+    security._rate_limit_store["stale:key"] = [now - 120]
+    security._rate_limit_windows["stale:key"] = 60.0
+    security._rate_limit_store["fresh:key"] = [now - 5]
+    security._rate_limit_windows["fresh:key"] = 60.0
+    security._rate_limit_windows["orphan:key"] = 60.0
 
-    removed = services._prune_stale_rate_limits(now)
+    removed = security.prune_stale_rate_limits(now)
     assert removed == 1
-    assert "stale:key" not in services._rate_limit_store
-    assert "stale:key" not in services._rate_limit_windows
-    assert "fresh:key" in services._rate_limit_store
-    assert "orphan:key" not in services._rate_limit_windows
+    assert "stale:key" not in security._rate_limit_store
+    assert "stale:key" not in security._rate_limit_windows
+    assert "fresh:key" in security._rate_limit_store
+    assert "orphan:key" not in security._rate_limit_windows
 
 
 def test_rate_limit_auto_prunes_after_interval():
     now = time.time()
-    services._rate_limit_store.clear()
-    services._rate_limit_windows.clear()
-    services._rate_limit_store["old:key"] = [now - 120]
-    services._rate_limit_windows["old:key"] = 60.0
-    services._rate_limit_checks = services._RATE_LIMIT_PRUNE_INTERVAL - 1
+    security._rate_limit_store.clear()
+    security._rate_limit_windows.clear()
+    security._rate_limit_store["old:key"] = [now - 120]
+    security._rate_limit_windows["old:key"] = 60.0
+    security._rate_limit_checks = security._RATE_LIMIT_PRUNE_INTERVAL - 1
 
-    assert services._check_rate_limit("fresh:key", limit=5, window=60.0) is True
-    assert "old:key" not in services._rate_limit_store
-    assert "fresh:key" in services._rate_limit_store
+    assert security.check_rate_limit("fresh:key", limit=5, window=60.0) is True
+    assert "old:key" not in security._rate_limit_store
+    assert "fresh:key" in security._rate_limit_store
 
 
 def test_login_rate_limited_by_username_across_ips():
@@ -51,7 +51,7 @@ def test_login_rate_limited_by_username_across_ips():
             response = login_user(attempt_client, "bruteuser", password="wrong-password")
             statuses.append(response.status_code)
     assert statuses == [400, 400, 400, 400, 400]
-    assert "login-user:bruteuser" in services._rate_limit_store
+    assert "login-user:bruteuser" in security._rate_limit_store
 
     with TestClient(app, client=("10.0.0.99", 50000)) as blocked_client:
         blocked = login_user(blocked_client, "bruteuser", password="password123")
@@ -61,8 +61,8 @@ def test_login_rate_limited_by_username_across_ips():
 
 def test_search_rate_limit_returns_html_429(client):
     now = time.time()
-    services._rate_limit_store["search:testclient"] = [now] * 30
-    services._rate_limit_windows["search:testclient"] = 60.0
+    security._rate_limit_store["search:testclient"] = [now] * 30
+    security._rate_limit_windows["search:testclient"] = 60.0
     response = client.get("/search", params={"q": "anything"})
     assert response.status_code == 429
     assert response.headers["content-type"].startswith("text/html")

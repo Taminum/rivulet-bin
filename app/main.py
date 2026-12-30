@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import re
 import secrets
-from pathlib import Path
+from contextlib import asynccontextmanager
 from urllib.parse import urlparse
 
 from sqlalchemy.exc import OperationalError, ProgrammingError
@@ -22,15 +22,18 @@ from fastapi.responses import (
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.paths import STATIC_DIRECTORY
 from app.routers import account_routes, auth_routes, pages, paste_routes
-from app.services import (
+from app.security import (
     CSRFError,
-    _check_rate_limit,
-    _client_ip,
+    check_rate_limit,
+    client_ip,
+    valid_host_header,
+    wants_json_error,
+)
+from app.services import (
     _purge_expired_pastes,
     _render_error_page,
-    _valid_host_header,
-    _wants_json_error,
 )
 
 
@@ -107,7 +110,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
             ]
             headers.append((b"host", parsed.netloc.encode("ascii")))
             request.scope["headers"] = headers
-        elif _valid_host_header(request.headers.get("host")) is None:
+        elif valid_host_header(request.headers.get("host")) is None:
             response = PlainTextResponse("Invalid Host header", status_code=400)
             self._apply_common_headers(response)
             return response
@@ -120,7 +123,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
         response = None
         if request.method == "GET" and request.url.path == "/search":
-            if not _check_rate_limit(f"search:{_client_ip(request)}", limit=30, window=60.0):
+            if not check_rate_limit(f"search:{client_ip(request)}", limit=30, window=60.0):
                 response = _render_error_page(
                     request,
                     settings,
@@ -148,6 +151,21 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    try:
+        with SessionLocal() as session:
+            _purge_expired_pastes(session)
+    except (OperationalError, ProgrammingError) as exc:
+        message = str(exc).lower()
+        if "no such table" in message or 'relation "pastes" does not exist' in message:
+            raise RuntimeError(
+                "Database schema is not initialized. Run `alembic upgrade head` before starting the app."
+            ) from exc
+        raise
+    yield
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
     app = FastAPI(
@@ -155,16 +173,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url="/docs" if resolved_settings.enable_api_docs else None,
         redoc_url="/redoc" if resolved_settings.enable_api_docs else None,
         openapi_url="/openapi.json" if resolved_settings.enable_api_docs else None,
+        lifespan=_lifespan,
     )
 
-    static_directory = Path(__file__).resolve().parent / "static"
-    app.mount("/static", StaticFiles(directory=str(static_directory)), name="static")
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIRECTORY)), name="static")
     app.add_middleware(SecurityHeadersMiddleware, settings=resolved_settings)
 
     @app.get("/sw.js", include_in_schema=False)
     def service_worker() -> FileResponse:
         response = FileResponse(
-            static_directory / "sw.js",
+            STATIC_DIRECTORY / "sw.js",
             media_type="application/javascript; charset=utf-8",
         )
         response.headers["Service-Worker-Allowed"] = "/"
@@ -174,7 +192,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.exception_handler(CSRFError)
     async def csrf_error_handler(request: Request, exc: CSRFError):
-        if _wants_json_error(request):
+        if wants_json_error(request):
             return JSONResponse({"detail": "CSRF validation failed"}, status_code=403)
         return _render_error_page(
             request,
@@ -183,19 +201,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             title_key="error.csrf_title",
             message_key="error.csrf_message",
         )
-
-    @app.on_event("startup")
-    def on_startup() -> None:
-        try:
-            with SessionLocal() as session:
-                _purge_expired_pastes(session)
-        except (OperationalError, ProgrammingError) as exc:
-            message = str(exc).lower()
-            if "no such table" in message or 'relation "pastes" does not exist' in message:
-                raise RuntimeError(
-                    "Database schema is not initialized. Run `alembic upgrade head` before starting the app."
-                ) from exc
-            raise
 
     app.include_router(pages.router)
     app.include_router(auth_routes.router)

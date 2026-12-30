@@ -5,7 +5,7 @@ import json
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from app.database import SessionLocal
 from app.models import (
@@ -19,7 +19,7 @@ from app.models import (
     User,
 )
 from app.routers import account_routes
-from app.services import _rate_limit_store
+from app.security import _rate_limit_store
 from tests.access_utils import (
     csrf_for,
     get_paste_row,
@@ -468,7 +468,7 @@ def test_import_rejects_corrupt_oversized_and_too_large_archives(client, clients
     assert "too large" in oversized.text
 
     monkeypatch.setattr(account_routes, "PROFILE_IMPORT_LIMIT", 25_000_000)
-    monkeypatch.setattr("app.services.PROFILE_IMPORT_MAX_ITEMS_PER_SECTION", 2)
+    monkeypatch.setattr("app.transfer.PROFILE_IMPORT_MAX_ITEMS_PER_SECTION", 2)
     too_many = _post_import(
         alice,
         {
@@ -496,7 +496,7 @@ def test_import_rolls_back_on_unexpected_failure(client, clients, monkeypatch):
     def _boom(*args, **kwargs):
         raise RuntimeError("simulated failure")
 
-    monkeypatch.setattr("app.services._import_note_items", _boom)
+    monkeypatch.setattr("app.transfer._import_note_items", _boom)
     archive = {
         "version": 2,
         "user": {"preferred_language": "ru", "theme_preference": "light"},
@@ -739,8 +739,8 @@ def test_import_skips_overflowing_timestamps_without_aborting(clients):
 
 def test_import_enforces_revision_caps(clients, monkeypatch):
     alice = clients("alice")
-    monkeypatch.setattr("app.services.PROFILE_IMPORT_MAX_REVISIONS_PER_PASTE", 2)
-    monkeypatch.setattr("app.services.PROFILE_IMPORT_MAX_TOTAL_REVISIONS", 3)
+    monkeypatch.setattr("app.transfer.PROFILE_IMPORT_MAX_REVISIONS_PER_PASTE", 2)
+    monkeypatch.setattr("app.transfer.PROFILE_IMPORT_MAX_TOTAL_REVISIONS", 3)
     archive = {
         "version": 2,
         "sections": {

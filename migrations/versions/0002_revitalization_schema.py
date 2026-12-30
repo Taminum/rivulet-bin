@@ -253,9 +253,6 @@ def _pg_normalize_types(bind) -> None:
 def _normalize_data(bind) -> None:
     users = target_metadata.tables["users"]
     pastes = target_metadata.tables["pastes"]
-    paste_links = target_metadata.tables["paste_links"]
-    stickers = target_metadata.tables["stickers"]
-    paste_collaborators = target_metadata.tables["paste_collaborators"]
     paste_revisions = target_metadata.tables["paste_revisions"]
     bookmarks = target_metadata.tables["bookmarks"]
     notes = target_metadata.tables["notes"]

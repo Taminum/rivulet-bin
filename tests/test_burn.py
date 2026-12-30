@@ -8,11 +8,11 @@ import pytest
 from app.config import get_settings
 from app.database import SessionLocal
 from app.models import Paste
-from app.services import (
+from app.security import (
     REVEAL_GRANT_TTL_SECONDS,
-    _issue_reveal_token,
-    _reveal_cookie_name,
-    _verify_reveal_token,
+    issue_reveal_token,
+    reveal_cookie_name,
+    verify_reveal_token,
 )
 from tests.access_utils import (
     csrf_for,
@@ -119,7 +119,7 @@ def test_burn_open_consumes_once_and_grants_reading_session(client, clients):
     set_cookie = opened.headers.get("set-cookie", "").lower()
     assert "httponly" in set_cookie
     assert "samesite=lax" in set_cookie
-    assert client.cookies.get(_reveal_cookie_name(row))
+    assert client.cookies.get(reveal_cookie_name(row))
     assert get_paste_row(slug).view_count == 1
 
     view = client.get(f"/{slug}")
@@ -177,22 +177,22 @@ def test_reveal_grant_expires_and_tampering_rejected(client):
     row = get_paste_row(slug)
     assert row is not None
 
-    expired_token, _ = _issue_reveal_token(
+    expired_token, _ = issue_reveal_token(
         row,
         settings,
         now=datetime.now(timezone.utc) - timedelta(seconds=REVEAL_GRANT_TTL_SECONDS + 10),
     )
-    assert not _verify_reveal_token(row, expired_token, settings)
-    client.cookies.set(_reveal_cookie_name(row), expired_token, path="/")
+    assert not verify_reveal_token(row, expired_token, settings)
+    client.cookies.set(reveal_cookie_name(row), expired_token, path="/")
     confirm = client.get(f"/{slug}")
     assert confirm.status_code == 200
     assert marker not in confirm.text
 
-    valid_token, _ = _issue_reveal_token(row, settings)
-    assert _verify_reveal_token(row, valid_token, settings)
+    valid_token, _ = issue_reveal_token(row, settings)
+    assert verify_reveal_token(row, valid_token, settings)
     tampered = valid_token[:-1] + ("0" if valid_token[-1] != "0" else "1")
-    assert not _verify_reveal_token(row, tampered, settings)
-    client.cookies.set(_reveal_cookie_name(row), tampered, path="/")
+    assert not verify_reveal_token(row, tampered, settings)
+    client.cookies.set(reveal_cookie_name(row), tampered, path="/")
 
     opened, _ = _confirm_and_open(client, slug)
     assert opened.status_code == 303
@@ -211,10 +211,10 @@ def test_reveal_grant_is_bound_to_paste(client):
     second_row = get_paste_row(second)
     assert first_row is not None and second_row is not None
 
-    foreign_token, _ = _issue_reveal_token(first_row, settings)
-    assert not _verify_reveal_token(second_row, foreign_token, settings)
+    foreign_token, _ = issue_reveal_token(first_row, settings)
+    assert not verify_reveal_token(second_row, foreign_token, settings)
 
-    client.cookies.set(_reveal_cookie_name(second_row), foreign_token, path="/")
+    client.cookies.set(reveal_cookie_name(second_row), foreign_token, path="/")
     confirm = client.get(f"/{second}")
     assert confirm.status_code == 200
     assert "second paste marker" not in confirm.text
@@ -468,7 +468,7 @@ def test_reveal_grant_invalid_after_paste_id_reuse(client, clients):
     first_key = row_one.edit_key
     opened, _ = _confirm_and_open(client, slug_one)
     assert opened.status_code == 303
-    old_token = client.cookies.get(_reveal_cookie_name(row_one))
+    old_token = client.cookies.get(reveal_cookie_name(row_one))
     assert old_token
 
     csrf = extract_csrf_token(client.get("/").text)
@@ -493,12 +493,12 @@ def test_reveal_grant_invalid_after_paste_id_reuse(client, clients):
     row_two = get_paste_row(slug_two)
     assert row_two is not None
     if row_two.id == first_id:
-        assert not _verify_reveal_token(row_two, old_token, settings)
+        assert not verify_reveal_token(row_two, old_token, settings)
     else:
         # PostgreSQL sequences never reuse ids; exercise the same id+edit_key binding directly.
         reuse_candidate = Paste(id=first_id, edit_key=row_two.edit_key)
-        assert not _verify_reveal_token(reuse_candidate, old_token, settings)
-        assert not _verify_reveal_token(row_two, old_token, settings)
+        assert not verify_reveal_token(reuse_candidate, old_token, settings)
+        assert not verify_reveal_token(row_two, old_token, settings)
     assert row_two.edit_key != first_key
 
     denied = client.get(f"/{slug_two}")

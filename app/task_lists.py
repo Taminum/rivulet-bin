@@ -203,7 +203,7 @@ def toggle_task_item(content: str, index: int) -> tuple[str, bool] | None:
     lines[item.line_index] = (
         line[: item.marker_char_index] + new_char + line[item.marker_char_index + 1 :]
     )
-    return "".join(line + ending for line, ending in zip(lines, endings)), new_checked
+    return "".join(line + ending for line, ending in zip(lines, endings, strict=True)), new_checked
 
 
 def inject_task_tokens(content: str) -> tuple[str, str | None]:
@@ -220,7 +220,7 @@ def inject_task_tokens(content: str) -> tuple[str, str | None]:
         start = item.marker_char_index - 1
         end = item.marker_char_index + 2
         lines[item.line_index] = line[:start] + token + line[end:]
-    return "".join(line + ending for line, ending in zip(lines, endings)), nonce
+    return "".join(line + ending for line, ending in zip(lines, endings, strict=True)), nonce
 
 
 def _add_task_list_class(li_open: str) -> str:
