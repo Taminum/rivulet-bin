@@ -106,6 +106,9 @@ def test_js_client_messages_cover_used_keys():
             if key == "themeLabels":
                 assert set(value) == {"dark", "light", "auto"}
                 assert all(str(item).strip() for item in value.values())
+            elif key == "paletteLabels":
+                assert set(value) == {"classic", "workbench"}
+                assert all(str(item).strip() for item in value.values())
             else:
                 assert isinstance(value, str) and value.strip(), (language, key)
                 assert value != key, (language, key)

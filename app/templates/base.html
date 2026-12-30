@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="{{ current_language }}" data-default-theme="{{ default_theme_preference }}" data-asset-version="{{ asset_version }}" data-ui='{{ client_texts | tojson }}'>
+<html lang="{{ current_language }}" data-default-theme="{{ default_theme_preference }}" data-palette="{{ default_palette }}" data-default-palette="{{ default_palette }}" data-asset-version="{{ asset_version }}" data-ui='{{ client_texts | tojson }}'>
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -9,7 +9,7 @@
     <link rel="icon" type="image/svg+xml" href="/static/brand-owl.svg">
     <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
     <link rel="manifest" href="/static/manifest.json">
-    <meta name="theme-color" content="#10171b">
+    <meta name="theme-color" content="#08090a">
     <script src="/static/theme-init.js?v={{ asset_version }}"></script>
     <link rel="preload" href="/static/vendor/inter/inter-400-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/static/vendor/inter/inter-500-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -19,11 +19,11 @@
     <link rel="stylesheet" href="/static/styles.css?v={{ asset_version }}">
 </head>
 <body class="app-body {% block body_class %}{% endblock %}">
-    {% from "_icons.html" import owl_mark, icon_theme, icon_search, icon_logout, icon_sliders %}
+    {% from "_icons.html" import brand_mark, icon_theme, icon_search, icon_logout, icon_sliders %}
     <div class="app {% block app_class %}{% endblock %}">
         <header class="topbar">
             <a class="brand" href="/" aria-label="{{ site_name }}">
-                <span class="mark" aria-hidden="true">{{ owl_mark() }}</span>
+                <span class="mark" aria-hidden="true">{{ brand_mark() }}</span>
                 <span class="brand-name">{{ site_name }}</span>
             </a>
             <span class="crumb-sep" aria-hidden="true">/</span>
@@ -91,6 +91,7 @@
                 {% endif %}
                 <p class="palette-group">{{ t("palette.actions") }}</p>
                 <button type="button" class="palette-item" data-command-item data-command-action="theme" data-command-label="{{ t('palette.theme') }}"><span>{{ t("palette.theme") }}</span></button>
+                <button type="button" class="palette-item" data-command-item data-command-action="palette" data-command-label="{{ t('palette.color_label') }}"><span>{{ t("palette.color_label") }}</span></button>
                 <button type="button" class="palette-item" data-command-item data-command-action="quiet" data-command-label="{{ t('palette.quiet') }}"><span>{{ t("palette.quiet") }}</span></button>
                 <button type="button" class="palette-item" data-command-item data-command-action="fullscreen" data-command-label="{{ t('palette.fullscreen') }}"><span>{{ t("palette.fullscreen") }}</span></button>
                 <button type="button" class="palette-item" data-command-item data-command-action="panel" data-command-label="{{ t('palette.panel') }}"><span>{{ t("palette.panel") }}</span></button>

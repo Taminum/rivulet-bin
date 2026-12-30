@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_icons.html" import owl_mark %}
+{% from "_icons.html" import brand_mark %}
 
 {% block body_class %}auth-page{% endblock %}
 {% block topbar_crumb %}<b>{{ title }}</b>{% endblock %}
@@ -8,7 +8,7 @@
 <section class="auth-shell">
     <div class="auth-card surface">
         <div class="auth-head">
-            <span class="auth-mark" aria-hidden="true">{{ owl_mark() }}</span>
+            <span class="auth-mark" aria-hidden="true">{{ brand_mark() }}</span>
             <div>
                 <p class="eyebrow">{{ t("auth.register_eyebrow") if auth_mode == "register" else t("auth.login_eyebrow") }}</p>
                 <h1>{{ t("auth.register_title") if auth_mode == "register" else t("auth.login_title") }}</h1>

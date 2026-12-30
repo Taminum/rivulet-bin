@@ -28,6 +28,12 @@ const forms = document.querySelectorAll("[data-paste-form]");
 const UI_MESSAGES = window.RIVULET_UI || {};
 const THEME_KEY = "colorTheme";
 const THEME_VALUES = ["dark", "light", "auto"];
+const PALETTE_KEY = "colorPalette";
+const PALETTE_VALUES = ["classic", "workbench"];
+const PALETTE_THEME_COLORS = {
+  classic: { dark: "#08090a", light: "#f4f4f5" },
+  workbench: { dark: "#10171b", light: "#edf1f0" },
+};
 const ACCOUNT_VIEW_KEY = "accountView";
 const ACCOUNT_VIEW_VALUES = ["cards", "compact"];
 const ACCOUNT_SIDEBAR_KEY = "accountSidebarCollapsed";
@@ -46,6 +52,10 @@ let publishWorkbench = null;
 
 function themeLabel(themePreference) {
   return UI_MESSAGES.themeLabels?.[themePreference] || themePreference[0].toUpperCase() + themePreference.slice(1);
+}
+
+function paletteLabel(palette) {
+  return UI_MESSAGES.paletteLabels?.[palette] || (palette === "workbench" ? "Workbench" : "Classic");
 }
 
 function formatMessage(template, replacements = {}) {
@@ -77,9 +87,14 @@ function applyTheme(themePreference) {
 
 function updateThemeMeta(resolvedTheme) {
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) {
-    meta.setAttribute("content", resolvedTheme === "dark" ? "#10171b" : "#edf1f0");
+  if (!meta) {
+    return;
   }
+  const palette = PALETTE_VALUES.includes(document.documentElement.dataset.palette)
+    ? document.documentElement.dataset.palette
+    : "classic";
+  const colors = PALETTE_THEME_COLORS[palette] || PALETTE_THEME_COLORS.classic;
+  meta.setAttribute("content", resolvedTheme === "dark" ? colors.dark : colors.light);
 }
 
 function currentThemePreference() {
@@ -95,6 +110,45 @@ function cycleTheme() {
   showToast(formatMessage(UI_MESSAGES.themeToggleLabel || "Theme: {theme}", {
     theme: themeLabel(nextTheme),
   }));
+}
+
+function currentPalette() {
+  const stored = localStorage.getItem(PALETTE_KEY);
+  if (PALETTE_VALUES.includes(stored)) {
+    return stored;
+  }
+  const fromRoot = document.documentElement.dataset.palette;
+  return PALETTE_VALUES.includes(fromRoot) ? fromRoot : "classic";
+}
+
+function applyPalette(palette) {
+  const nextPalette = PALETTE_VALUES.includes(palette) ? palette : "classic";
+  document.documentElement.dataset.palette = nextPalette;
+  for (const button of document.querySelectorAll("[data-palette-set]")) {
+    const active = button.getAttribute("data-palette-set") === nextPalette;
+    button.classList.toggle("is-on", active);
+    button.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+  const iconLink = document.querySelector('link[rel="icon"]');
+  if (iconLink) {
+    iconLink.setAttribute("href", nextPalette === "workbench" ? "/static/brand-owl-workbench.svg" : "/static/brand-owl.svg");
+  }
+  updateThemeMeta(document.documentElement.dataset.theme || "dark");
+}
+
+function setPalette(palette) {
+  const nextPalette = PALETTE_VALUES.includes(palette) ? palette : "classic";
+  localStorage.setItem(PALETTE_KEY, nextPalette);
+  applyPalette(nextPalette);
+  showToast(formatMessage(UI_MESSAGES.paletteToggleLabel || "Palette: {palette}", {
+    palette: paletteLabel(nextPalette),
+  }));
+}
+
+function cyclePalette() {
+  const current = currentPalette();
+  const nextIndex = (PALETTE_VALUES.indexOf(current) + 1) % PALETTE_VALUES.length;
+  setPalette(PALETTE_VALUES[nextIndex]);
 }
 
 function triggerEditorLink(form, action) {
@@ -1165,6 +1219,7 @@ function initializePlainTextarea(form, textarea, syntaxField, modeField, wrapper
 }
 
 applyTheme(localStorage.getItem(THEME_KEY) || document.documentElement.dataset.themePreference || "dark");
+applyPalette(localStorage.getItem(PALETTE_KEY) || document.documentElement.dataset.palette || "classic");
 setHistoryOpen(false);
 setBookmarkDialogOpen(bookmarkDialog?.getAttribute("data-open") === "true");
 setNoteDialogOpen(noteDialog?.getAttribute("data-open") === "true");
@@ -1184,6 +1239,12 @@ if (typeof mediaQuery.addEventListener === "function") {
 for (const button of document.querySelectorAll("[data-theme-toggle]")) {
   button.addEventListener("click", () => {
     cycleTheme();
+  });
+}
+
+for (const button of document.querySelectorAll("[data-palette-set]")) {
+  button.addEventListener("click", () => {
+    setPalette(button.getAttribute("data-palette-set"));
   });
 }
 
@@ -2349,6 +2410,8 @@ function setCommandPaletteOpen(isOpen) {
 function runCommandAction(action) {
   if (action === "theme") {
     cycleTheme();
+  } else if (action === "palette") {
+    cyclePalette();
   } else if (action === "quiet") {
     toggleQuietMode();
   } else if (action === "fullscreen") {
@@ -2383,6 +2446,7 @@ function initializeCommandPalette() {
     const action = item.getAttribute("data-command-action");
     if (action) {
       const available = action === "theme"
+        || action === "palette"
         || (action === "quiet" && Boolean(document.querySelector("[data-quiet-toggle]")))
         || (action === "fullscreen" && Boolean(document.querySelector("[data-fullscreen-toggle]")))
         || (action === "panel" && Boolean(document.querySelector("[data-publish-panel]")))

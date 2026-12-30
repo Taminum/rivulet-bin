@@ -213,6 +213,8 @@ TRANSLATIONS["en"].update(
         "settings.preferences_title": "Interface",
         "settings.preferences_copy": "Choose the language and the default theme for your account.",
         "settings.code_theme": "Code theme",
+        "settings.palette": "Palette",
+        "settings.palette_hint": "Classic restores the original graphite and indigo palette; Workbench keeps the warm orange B.2 palette. The choice is stored in this browser.",
         "settings.save_preferences": "Save preferences",
         "settings.export_eyebrow": "Export",
         "settings.export_title": "Profile backup",
@@ -552,6 +554,8 @@ TRANSLATIONS["ru"].update(
         "settings.preferences_title": "Интерфейс",
         "settings.preferences_copy": "Выберите язык интерфейса и тему по умолчанию для вашего аккаунта.",
         "settings.code_theme": "Тема кода",
+        "settings.palette": "Палитра",
+        "settings.palette_hint": "Classic — оригинальная графитовая палитра с синими акцентами; Workbench — тёплая оранжевая палитра B.2. Выбор сохраняется в этом браузере.",
         "settings.save_preferences": "Сохранить настройки",
         "settings.export_eyebrow": "Экспорт",
         "settings.export_title": "Резервная копия профиля",
@@ -889,6 +893,10 @@ TRANSLATIONS["en"].update(
         "palette.navigation": "Navigation",
         "palette.actions": "Actions",
         "palette.theme": "Switch theme",
+        "palette.color_label": "Palette: Classic / Workbench",
+        "palette.color_toggle_label": "Palette: {palette}",
+        "palette.classic": "Classic",
+        "palette.workbench": "Workbench",
         "palette.quiet": "Quiet mode",
         "palette.fullscreen": "Fullscreen",
         "palette.panel": "Publication panel",
@@ -997,6 +1005,10 @@ TRANSLATIONS["ru"].update(
         "palette.navigation": "Навигация",
         "palette.actions": "Действия",
         "palette.theme": "Сменить тему",
+        "palette.color_label": "Палитра: Classic / Workbench",
+        "palette.color_toggle_label": "Палитра: {palette}",
+        "palette.classic": "Classic",
+        "palette.workbench": "Workbench",
         "palette.quiet": "Тихий режим",
         "palette.fullscreen": "Полный экран",
         "palette.panel": "Панель публикации",
@@ -1314,6 +1326,11 @@ def calendar_weekdays(language: str) -> list[str]:
 
 def client_messages(language: str) -> dict[str, object]:
     return {
+        "paletteLabels": {
+            "classic": translate(language, "palette.classic"),
+            "workbench": translate(language, "palette.workbench"),
+        },
+        "paletteToggleLabel": translate(language, "palette.color_toggle_label", palette="{palette}"),
         "themeLabels": {
             "dark": translate(language, "theme.dark"),
             "light": translate(language, "theme.light"),
