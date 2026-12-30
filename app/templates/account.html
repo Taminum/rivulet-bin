@@ -315,6 +315,14 @@
                             </select>
                         </label>
                     </div>
+                    <div class="set-field palette-field">
+                        <span>{{ t("settings.palette") }}</span>
+                        <div class="seg-toggle palette-toggle" role="group" aria-label="{{ t('settings.palette') }}">
+                            <button type="button" class="is-on" data-palette-set="classic" aria-pressed="true">{{ t("palette.classic") }}</button>
+                            <button type="button" data-palette-set="workbench" aria-pressed="false">{{ t("palette.workbench") }}</button>
+                        </div>
+                        <p class="mini-note">{{ t("settings.palette_hint") }}</p>
+                    </div>
                     <div class="pygments-preview-stack">
                         {% for preview in pygments_theme_previews %}
                         {% if preview.css %}<style>{{ preview.css }}</style>{% endif %}

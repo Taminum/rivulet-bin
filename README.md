@@ -14,7 +14,7 @@ Self-hosted pastebin, Markdown notebook, link shortener and small collaboration 
 - **Private account workspace** — Saved, Shared, Bookmarks, Notes, Short links and Settings; SQL-backed filters, search, tags, calendar and pagination (24 items per page).
 - **Versioned profile export/import** — JSON archive v2 (and v1 import) with transactional import, limits, duplicate/conflict reporting and explicit exclusions for secrets; encrypted pastes round-trip as ciphertext only.
 - **Zero-knowledge encrypted pastes** — AES-GCM-256 in the browser; the key stays in the URL `#key=` fragment and never reaches the server. Save is disabled until decryption succeeds and a missing/wrong key never overwrites ciphertext.
-- **Bilingual UI and themes** — English/Russian catalogs with parity checks, dark/light/auto themes and selectable Pygments code themes.
+- **Bilingual UI and themes** — English/Russian catalogs with parity checks, dark/light/auto themes, two palettes — Classic (default, original graphite/indigo palette and owl logo) and Workbench (warm orange B.2 palette) — switchable from the command palette or account settings, and selectable Pygments code themes.
 - **Safe PWA shell** — installable manifest with PNG icons, service worker scoped to `/` that caches only versioned static assets and never caches private pages or pastes; no full offline mode is claimed.
 - **Self-hosting** — SQLite locally or PostgreSQL 16 in Docker Compose; Alembic migrations, non-root container, healthchecks, multi-arch GHCR image.
 

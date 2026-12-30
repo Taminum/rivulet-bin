@@ -21,6 +21,7 @@ const PRECACHE_URLS = [
   "/static/manifest.json",
   "/static/offline.html",
   "/static/brand-owl.svg",
+  "/static/brand-owl-workbench.svg",
   "/static/icons/icon.svg",
   "/static/icons/icon-192.png",
   "/static/icons/icon-512.png",

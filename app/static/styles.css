@@ -9,6 +9,139 @@
     color-scheme: light;
     --sans: "Inter", "Segoe UI", Roboto, sans-serif;
     --mono: "Cascadia Mono", "Cascadia Code", Consolas, "SF Mono", Menlo, monospace;
+
+    /* Classic (original Rivulet Bin palette, from f2acec5) — light */
+    --bg-top: #fbfbfc;
+    --bg: #f4f4f5;
+    --panel: #fbfbfc;
+    --panel-2: #ffffff;
+    --panel-3: #f1f1f3;
+    --ink: #18181b;
+    --ink-2: #3f3f46;
+    --soft: #52525b;
+    --faint: #62626b;
+    --line: rgba(24, 24, 27, .10);
+    --line-strong: rgba(24, 24, 27, .18);
+    --accent: #5e6ad2;
+    --accent-hover: #4b57c4;
+    --accent-ink: #4b57c4;
+    --on-accent: #ffffff;
+    --accent-soft: #e9eafa;
+    --accent-softer: #f3f4fd;
+    --accent-2: #0891b2;
+    --ok: #1f7a4d;
+    --ok-soft: #e2f3ea;
+    --warn: #8a5a00;
+    --warn-soft: #f7edd6;
+    --danger: #c33c47;
+    --danger-soft: #fcecec;
+    --kind-md-bg: #e9eafa;
+    --kind-md-ink: #4b57c4;
+    --kind-py-bg: #e2f3f7;
+    --kind-py-ink: #0e6b82;
+    --kind-link-bg: #e2f3ea;
+    --kind-link-ink: #1f7a4d;
+    --kind-neutral-bg: #eef0f1;
+    --kind-neutral-ink: #52525b;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .04), 0 1px 1px rgba(0, 0, 0, .02);
+    --shadow-2: 0 1px 2px rgba(0, 0, 0, .04), 0 12px 28px -20px rgba(0, 0, 0, .16);
+    --shadow-pop: 0 2px 6px rgba(0, 0, 0, .06), 0 22px 48px -24px rgba(0, 0, 0, .22);
+    --ring: 0 0 0 3px rgba(94, 106, 210, .22);
+    --code-bg: #ffffff;
+    --code-ink: #18181b;
+    --code-line: rgba(24, 24, 27, .10);
+    --code-faint: #62626b;
+    --tok-k: #6d28d9;
+    --tok-s: #0e7490;
+    --tok-c: #62626b;
+    --tok-f: #2563eb;
+    --tok-n: #a16207;
+    --tok-t: #7f5a00;
+    --tok-d: #6d28d9;
+    --r-xs: 4px;
+    --r-sm: 5px;
+    --r-md: 6px;
+    --r-lg: 8px;
+    --r-xl: 10px;
+    --dur-1: 120ms;
+    --dur-2: 200ms;
+    --ease: cubic-bezier(.2, .7, .3, 1);
+
+    /* editor compatibility tokens (used by CodeMirror rules) */
+    --editor-bg: var(--code-bg);
+    --editor-bg-muted: var(--panel-3);
+    --editor-gutter: var(--panel-3);
+    --editor-border: var(--line);
+    --editor-cursor: var(--accent);
+    --editor-selection: rgba(94, 106, 210, .16);
+    --editor-active-line: rgba(24, 24, 27, .03);
+    --editor-comment: var(--tok-c);
+    --editor-property: var(--tok-f);
+    --editor-value: var(--tok-s);
+    --editor-keyword: var(--tok-k);
+    --editor-bracket: var(--tok-t);
+    --editor-guide: var(--line);
+    --editor-fold: var(--soft);
+    --header-height: 48px;
+}
+
+/* Classic (original Rivulet Bin palette, from f2acec5) — dark */
+html[data-theme="dark"] {
+    color-scheme: dark;
+    --bg-top: #0e0f11;
+    --bg: #08090a;
+    --panel: #101112;
+    --panel-2: #161718;
+    --panel-3: #0c0d0e;
+    --ink: #f7f8f8;
+    --ink-2: #d4d4d8;
+    --soft: #8a8f98;
+    --faint: #7e838c;
+    --line: rgba(255, 255, 255, .08);
+    --line-strong: rgba(255, 255, 255, .14);
+    --accent: #5e6ad2;
+    --accent-hover: #4f5bc9;
+    --accent-ink: #8f97ea;
+    --on-accent: #ffffff;
+    --accent-soft: #1c1e36;
+    --accent-softer: #14152a;
+    --accent-2: #06b6d4;
+    --ok: #6fd3a3;
+    --ok-soft: #143026;
+    --warn: #e8b86a;
+    --warn-soft: #33281a;
+    --danger: #f07178;
+    --danger-soft: #3a1d1f;
+    --kind-md-bg: #1c1e36;
+    --kind-md-ink: #a5adf2;
+    --kind-py-bg: #10262e;
+    --kind-py-ink: #67d4e8;
+    --kind-link-bg: #143026;
+    --kind-link-ink: #7fd6ad;
+    --kind-neutral-bg: #1b1d20;
+    --kind-neutral-ink: #a1a1aa;
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .4);
+    --shadow-2: 0 1px 2px rgba(0, 0, 0, .35), 0 16px 34px -22px rgba(0, 0, 0, .7);
+    --shadow-pop: 0 2px 6px rgba(0, 0, 0, .45), 0 24px 52px -24px rgba(0, 0, 0, .8);
+    --ring: 0 0 0 3px rgba(94, 106, 210, .32);
+    --code-bg: #0c0d0e;
+    --code-ink: #f0f1f3;
+    --code-line: rgba(255, 255, 255, .08);
+    --code-faint: #7e838c;
+    --tok-k: #b3baff;
+    --tok-s: #7fd6e6;
+    --tok-c: #7e838c;
+    --tok-f: #7ec7ff;
+    --tok-n: #e3c380;
+    --tok-t: #e3c380;
+    --tok-d: #b3baff;
+    --editor-selection: rgba(94, 106, 210, .26);
+    --editor-active-line: rgba(255, 255, 255, .028);
+}
+
+/* Workbench palette (B.2 "Refined Workbench" warm orange) — light */
+html[data-palette="workbench"] {
+    color-scheme: light;
     --bg-top: #f6f8f7;
     --bg: #edf1f0;
     --panel: #f9fbfa;
@@ -55,34 +188,12 @@
     --tok-n: #9a5c14;
     --tok-t: #6b5a3a;
     --tok-d: #a84a18;
-    --r-xs: 4px;
-    --r-sm: 5px;
-    --r-md: 6px;
-    --r-lg: 8px;
-    --r-xl: 10px;
-    --dur-1: 120ms;
-    --dur-2: 200ms;
-    --ease: cubic-bezier(.2, .7, .3, 1);
-
-    /* editor compatibility tokens (used by CodeMirror rules) */
-    --editor-bg: var(--code-bg);
-    --editor-bg-muted: var(--panel-3);
-    --editor-gutter: var(--panel-3);
-    --editor-border: var(--line);
-    --editor-cursor: var(--accent);
     --editor-selection: rgba(180, 83, 31, .16);
     --editor-active-line: rgba(19, 26, 29, .035);
-    --editor-comment: var(--tok-c);
-    --editor-property: var(--tok-f);
-    --editor-value: var(--tok-s);
-    --editor-keyword: var(--tok-k);
-    --editor-bracket: var(--tok-t);
-    --editor-guide: var(--line);
-    --editor-fold: var(--soft);
-    --header-height: 48px;
 }
 
-html[data-theme="dark"] {
+/* Workbench palette (B.2 "Refined Workbench" warm orange) — dark */
+html[data-palette="workbench"][data-theme="dark"] {
     color-scheme: dark;
     --bg-top: #182127;
     --bg: #10171b;
@@ -262,18 +373,42 @@ svg {
 .mark {
     width: 28px;
     height: 28px;
-    border: 1px solid var(--line-strong);
-    border-radius: var(--r-md);
     display: flex;
     align-items: center;
     justify-content: center;
-    color: var(--ink);
-    background: var(--panel-2);
-    box-shadow: var(--shadow-1);
     flex: 0 0 auto;
 }
 
-.mark svg {
+.mark-classic {
+    display: block;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--r-md);
+}
+
+.mark-workbench {
+    display: none;
+    align-items: center;
+    justify-content: center;
+}
+
+html[data-palette="workbench"] .mark {
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-md);
+    color: var(--ink);
+    background: var(--panel-2);
+    box-shadow: var(--shadow-1);
+}
+
+html[data-palette="workbench"] .mark-classic {
+    display: none;
+}
+
+html[data-palette="workbench"] .mark-workbench {
+    display: inline-flex;
+}
+
+.mark-workbench svg {
     width: 19px;
     height: 19px;
     display: block;
@@ -3352,17 +3487,33 @@ body.fullscreen-mode .fullscreen-exit {
 .auth-mark {
     width: 40px;
     height: 40px;
-    border-radius: var(--r-lg);
-    border: 1px solid var(--line-strong);
-    background: var(--panel-2);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    color: var(--ink);
     flex: 0 0 auto;
 }
 
-.auth-mark svg {
+.auth-mark .mark-classic {
+    width: 40px;
+    height: 40px;
+}
+
+html[data-palette="workbench"] .auth-mark {
+    border-radius: var(--r-lg);
+    border: 1px solid var(--line-strong);
+    background: var(--panel-2);
+    color: var(--ink);
+}
+
+html[data-palette="workbench"] .auth-mark .mark-classic {
+    display: none;
+}
+
+html[data-palette="workbench"] .auth-mark .mark-workbench {
+    display: inline-flex;
+}
+
+.auth-mark .mark-workbench svg {
     width: 24px;
     height: 24px;
 }
@@ -5165,6 +5316,24 @@ body.fullscreen-mode .fullscreen-exit {
 .set-field > label {
     font: 500 11.5px/1.2 var(--sans);
     color: var(--soft);
+}
+
+.palette-field {
+    margin-bottom: 12px;
+}
+
+.palette-field .seg-toggle {
+    align-self: flex-start;
+}
+
+.palette-field .seg-toggle button {
+    height: 30px;
+    padding: 0 12px;
+    font-size: 12px;
+}
+
+.palette-field .mini-note {
+    margin: 0;
 }
 
 .set-field select,

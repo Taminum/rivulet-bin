@@ -320,3 +320,99 @@ def test_critical_browser_smoke(live_server):
     (ARTIFACTS_DIR / "report.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+
+@pytest.mark.skipif(not RUN_BROWSER_E2E, reason="Set RUN_BROWSER_E2E=1 to run Playwright browser smoke tests")
+def test_palette_switch_default_and_persistence(live_server):
+    from playwright.sync_api import expect, sync_playwright
+
+    console_errors: list[str] = []
+    page_errors: list[str] = []
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(headless=True)
+        context = browser.new_context(viewport={"width": 1366, "height": 900})
+        context.add_init_script(
+            """
+            window.__cspViolations = [];
+            document.addEventListener("securitypolicyviolation", (event) => {
+              window.__cspViolations.push({
+                violatedDirective: event.violatedDirective,
+                blockedURI: event.blockedURI,
+                sourceFile: event.sourceFile || "",
+              });
+            });
+            """
+        )
+        page = context.new_page()
+        page.on(
+            "console",
+            lambda message: console_errors.append(message.text) if message.type == "error" else None,
+        )
+        page.on("pageerror", lambda error: page_errors.append(str(error)))
+
+        def read_state():
+            return page.evaluate(
+                """() => ({
+                    palette: document.documentElement.dataset.palette,
+                    theme: document.documentElement.dataset.theme,
+                    accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(),
+                    bg: getComputedStyle(document.documentElement).getPropertyValue("--bg").trim(),
+                    stored: localStorage.getItem("colorPalette"),
+                    themeColor: document.querySelector('meta[name="theme-color"]')?.getAttribute("content"),
+                    classicDisplay: getComputedStyle(document.querySelector(".mark-classic")).display,
+                    workbenchDisplay: getComputedStyle(document.querySelector(".mark-workbench")).display,
+                    iconHref: document.querySelector('link[rel="icon"]')?.getAttribute("href"),
+                })"""
+            )
+
+        try:
+            page.goto(f"{live_server}/", wait_until="networkidle")
+            state = read_state()
+            assert state["palette"] == "classic", state
+            assert state["theme"] == "dark", state
+            assert state["accent"] == "#5e6ad2", state
+            assert state["bg"] == "#08090a", state
+            assert state["stored"] is None, state
+            assert state["classicDisplay"] != "none", state
+            assert state["workbenchDisplay"] == "none", state
+            assert state["iconHref"] == "/static/brand-owl.svg", state
+            assert state["themeColor"] == "#08090a", state
+
+            page.click("[data-command-open]")
+            expect(page.locator("[data-command-palette]")).to_have_attribute("data-open", "true")
+            expect(page.locator('[data-command-action="palette"]')).to_be_visible()
+            page.click('[data-command-action="palette"]')
+            expect(page.locator("html")).to_have_attribute("data-palette", "workbench")
+            state = read_state()
+            assert state["palette"] == "workbench", state
+            assert state["accent"] == "#e8855a", state
+            assert state["bg"] == "#10171b", state
+            assert state["stored"] == "workbench", state
+            assert state["classicDisplay"] == "none", state
+            assert state["workbenchDisplay"] != "none", state
+            assert state["iconHref"] == "/static/brand-owl-workbench.svg", state
+            assert state["themeColor"] == "#10171b", state
+
+            page.reload(wait_until="networkidle")
+            state = read_state()
+            assert state["palette"] == "workbench", state
+            assert state["accent"] == "#e8855a", state
+            assert state["stored"] == "workbench", state
+
+            page.click("[data-command-open]")
+            expect(page.locator("[data-command-palette]")).to_have_attribute("data-open", "true")
+            page.click('[data-command-action="palette"]')
+            expect(page.locator("html")).to_have_attribute("data-palette", "classic")
+            state = read_state()
+            assert state["palette"] == "classic", state
+            assert state["accent"] == "#5e6ad2", state
+            assert state["stored"] == "classic", state
+            assert state["iconHref"] == "/static/brand-owl.svg", state
+
+            violations = page.evaluate("window.__cspViolations || []")
+            assert not console_errors, f"console errors: {console_errors}"
+            assert not page_errors, f"page errors: {page_errors}"
+            assert not violations, f"CSP violations: {violations}"
+        finally:
+            context.close()
+            browser.close()

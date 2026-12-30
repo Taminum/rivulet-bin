@@ -186,6 +186,7 @@ def _base_context(request: Request, settings: Settings, current_user: User | Non
         "current_user": current_user,
         "current_language": language,
         "default_theme_preference": theme_preference,
+        "default_palette": "classic",
         "language_options": language_options(),
         "theme_options": translated_theme_options(language),
         "syntax_options": translated_syntax_options(language),

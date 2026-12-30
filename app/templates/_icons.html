@@ -11,6 +11,11 @@
 </svg>
 {%- endmacro %}
 
+{% macro brand_mark() -%}
+<img class="mark-classic" src="/static/brand-owl.svg" alt="" width="28" height="28">
+<span class="mark-workbench">{{ owl_mark() }}</span>
+{%- endmacro %}
+
 {% macro icon_theme() -%}
 <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
     <circle cx="12" cy="12" r="8" stroke="currentColor" stroke-width="1.6"/>
