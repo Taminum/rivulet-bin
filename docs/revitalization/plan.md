@@ -1,6 +1,6 @@
 # RIVU-04 Revitalization — план программы
 
-Статус на 2026-12-30 (волна 4, финализация RC). Источники: ТЗ «RIVU-04 Revitalization» и два ревью (Gemma и Capy RIVU-3) — копии в `~/.capy/artifacts/captain-rivuet-bin/handoffs/rivu-04/`. Матрица закрытия — [closure-matrix.md](closure-matrix.md), продуктовые решения — [decisions.md](decisions.md), handoff-пакет — [handoff.md](handoff.md).
+Статус на 2026-12-30 (волна 4, финализация RC после мержа RIVU-19). Источники: ТЗ «RIVU-04 Revitalization» и два ревью (Gemma и Capy RIVU-3) — копии в `~/.capy/artifacts/captain-rivuet-bin/handoffs/rivu-04/`. Матрица закрытия — [closure-matrix.md](closure-matrix.md), продуктовые решения — [decisions.md](decisions.md), handoff-пакет — [handoff.md](handoff.md).
 
 Цель: безопасный, быстрый, узнаваемый self-hosted инструмент для хранения и передачи технической информации, которым приятно пользоваться ежедневно. Это не новый проект и не прототип: сохраняем характер продукта, материалы, прямые ссылки, slug, edit-ссылки, ревизии, закладки, заметки, шифрованные материалы, EN/RU, темы и клавиатурные сценарии. На выходе — единый проверяемый release candidate, а не набор демонстраций и не промежуточный релиз в production.
 
@@ -8,7 +8,7 @@
 
 - **Интеграционная ветка `revitalization`** от `main` (`f2acec5`). Все PR-ы слайсов идут в `revitalization` (`base: revitalization`) и мержатся туда по мере зелёного CI и разобранного ревью.
 - **`main` и GHCR не трогаем** до завершения программы и приёмки владельцем: каждый пуш в `main` публикует `latest` в GHCR. Никаких прямых пушей в `main`, никаких промежуточных релизов.
-- **Финальный RC** — PR `revitalization` → `main` (draft открыт: «RIVU-04 Revitalization — release candidate (in progress)»). Мерж и выход в production — только решение владельца после независимого аудита Джеммы; команда не ставит финальный штамп «принято».
+- **Финальный RC** — PR `revitalization` → `main` (draft открыт: «RIVU-04 Revitalization — release candidate (готов к приёмке владельцем и аудиту Джеммой; не мержить без решения владельца)»). Мерж и выход в production — только решение владельца после независимого аудита Джеммы; команда не ставит финальный штамп «принято».
 - **CI:** PR в `main` и `revitalization` запускают `tests.yml` (pytest) и `docker-image.yml` (сборка multi-arch образа без push); push-триггеры — только `main` и теги `v*`. Push в `revitalization` образы не публикует.
 - **Проверка слайса:** `pytest -q` + живой запуск `uvicorn app.main:app` на временной SQLite; для P0/P1 — обязательные регрессионные тесты. PostgreSQL и браузерный E2E — отдельным контуром (CI с сервисом PostgreSQL, облачная машина или локально после запуска Docker Desktop); до этого в матрице честно указывается, что PG-сценарий не прогнан.
 - **Конфликты:** автор потока rebase-ит ветку на `origin/revitalization` и решает конфликты в своих файлах; общие горячие файлы — через капитана (см. «Границы владения файлами»).
@@ -17,10 +17,10 @@
 
 ## Фактическое состояние на 2026-12-30
 
-- `main` = `f2acec5` (не изменялся); `origin/revitalization` на момент подготовки пакета = `c109d1c` (мерж PR #17). Все слайсы влиты: PR #2, #3, #4, #6, #7, #8, #9, #10, #11, #12, #13, #14, #15, #16, #17. Финальный SHA RC — голова `revitalization` в draft PR #5 после последних мержей (документационный PR волны 4 и возможные фиксы RIVU-19).
-- CI на `c109d1c` (run `52663264548`): 7/7 jobs зелёные — `lint`, `pytest` (SQLite 350 passed, 2 skipped), `postgres` (351 passed, 1 skipped, включая legacy-rehearsal), `browser-e2e` (1 passed), `dependency-audit` (non-blocking, Pillow advisory), `container-smoke`, `docker`.
-- Оба ревью и ТЗ выполнены на `f2acec583b560f21661adbf441ea4a99ff71bf0d`; финальная матрица — 41 `fixed-in-branch`, 3 `deferred` (CM-41, CM-43, CM-44), 0 `in-progress`.
-- RIVU-19 (UX B.2 фаза C: сквозная браузерная верификация, скриншоты в `renders/RIVU-19/after`, живой стенд, фиксы) ещё выполняется на момент подготовки handoff.
+- `main` = `f2acec5` (не изменялся); `origin/revitalization` на момент подготовки пакета = `db5a6f5bea7bff1d6399d5b228ffabe6ba6508bb` (merge commit PR #19, RIVU-19), поверх PR #18 (`8ddc7ae`, docs-финализация) и PR #17 (`c109d1c`, B.2 фаза B). Все слайсы влиты: PR #2, #3, #4, #6, #7, #8, #9, #10, #11, #12, #13, #14, #15, #16, #17, #18, #19. Финальный SHA RC — голова `revitalization` после мержа этого docs-коммита (`gh pr view 5 --json headRefOid`).
+- CI на `f58a777` (head PR #19, run `52671355085`): 7/7 jobs зелёные — `lint` (All checks passed), `pytest` (SQLite **360 passed, 2 skipped**), `postgres` (**361 passed, 1 skipped**, включая legacy-rehearsal), `browser-e2e` (1 passed), `dependency-audit` (non-blocking, Pillow advisory), `container-smoke`, `docker`. CI PR #18 на `8895441` — 7/7 (run `52665565080`); CI draft PR #5 на `db5a6f5` — run `52673601199`.
+- Оба ревью и ТЗ выполнены на `f2acec583b560f21661adbf441ea4a99ff71bf0d`; финальная матрица — 47 `fixed-in-branch`, 3 `deferred` (CM-41, CM-43, CM-44), 0 `in-progress`, итого 50 строк (CM-45…CM-50 — дефекты, найденные и исправленные в RIVU-19).
+- RIVU-19 (UX B.2 фаза C) выполнен и смержен (PR #19, `f58a777` / merge `db5a6f5`): 6 дефектов исправлены, 10 новых тестов, 198 PNG «после» + `manifest.json` и 30 сравнений «до → после» в `renders/RIVU-19/`, живой стенд `http://127.0.0.1:8090` (PID `65356`, `mike / rivulet-demo-2026`; handoff §2.4). Открытый пункт: авто-ревью Capy на PR #19 не завершилось из-за `insufficient_credits` (findings не записаны) — перезапустить при доступных кредитах или проверить diff PR #19 вручную.
 
 ## Волны и потоки
 
@@ -58,11 +58,11 @@
 | P2 | Декомпозиция `services.py`, lifespan, пути статики/шаблонов, lock-файл, ruff/pip-audit, замена заброшенных библиотек после проверки, CI с PostgreSQL и Playwright, README, healthcheck, перф-замеры, лицензии vendor | CM-32, CM-36, CM-37, CM-39, CM-40 | PR #15 (`adf9208`) |
 | UX-реализация | B.2 «Refined Workbench»: дизайн-система и основные экраны; кабинет и сравнение ревизий; скриншоты до/после | UX §4 | PR #16 (`237faa0`), PR #17 (`c109d1c`) |
 
-### Волна 4 — финал (в работе)
+### Волна 4 — финал
 
-- Финальная верификация по обязательной матрице регрессии ТЗ §6 (Auth/CSRF, Access/expiry, Burn, XSS/URL/SSRF, Storage, Editor, PWA, UI) — RIVU-19 (браузерная фаза C, скриншоты, живой стенд) ещё выполняется.
-- Актуализация `closure-matrix.md`, `decisions.md` и handoff-пакет ТЗ §7 — сделано в документационном PR волны 4; чистая установка, smoke, ruff/pip-audit/Node/Playwright и `docker compose config` проверены локально, CI на `c109d1c` — 7/7.
-- Draft RC-PR #5 `revitalization` → `main` переводится в ready только после завершения RIVU-19, закрытия всех P0 и согласования остаточных P1/P2/решений владельца; мерж — владелец после независимого аудита Джеммы.
+- Финальная верификация по обязательной матрице регрессии ТЗ §6 (Auth/CSRF, Access/expiry, Burn, XSS/URL/SSRF, Storage, Editor, PWA, UI) — RIVU-19 выполнен (PR #19, `f58a777` / merge `db5a6f5`): 6 дефектов (CM-45…CM-50), 10 новых тестов, живой Chromium 6/6 харнессов (0 ошибок/overflow на 198 кадрах), 198 PNG «после» + `manifest.json` и 30 сравнений «до → после»; живой стенд — handoff §2.4.
+- Актуализация `closure-matrix.md`, `decisions.md`, `plan.md` и handoff-пакет ТЗ §7 под RIVU-19 — в этом документационном PR; чистая установка, smoke, ruff/pip-audit/Node/Playwright и `docker compose config` проверены локально, CI на `f58a777` — 7/7 (360/2 SQLite, 361/1 PG, browser 1 passed).
+- Draft RC-PR #5 `revitalization` → `main` остаётся draft и переводится в ready только после независимого аудита Джеммы, закрытия открытых пунктов (авто-ревью PR #19, решения владельца по лицензии/Pillow) и согласования остаточных P1/P2; мерж — владелец. RIVU-19 завершён и больше не блокирует приёмку.
 
 ## Границы владения файлами
 
@@ -120,6 +120,6 @@ RC передаётся владельцу и Джемме одним пакет
 
 - Лицензия проекта: ТЗ запрещает назначать её за владельца; до решения файл `LICENSE` не добавляем (CM-43).
 - Остаточный Pillow `CVE-2026-137940`: fix versions нет; требуется явное принятие риска до выхода фикса (CM-44).
-- Мерж RC PR #5 `revitalization` → `main` и production-миграция: только после завершения RIVU-19, независимого аудита Джеммы и решения владельца (с backup/restore).
+- Мерж RC PR #5 `revitalization` → `main` и production-миграция: только после независимого аудита Джеммы и решения владельца (с backup/restore); RIVU-19 завершён и смержен (`db5a6f5`), остаётся открытым авто-ревью PR #19 (`insufficient_credits`).
 - Существующие установки с потенциально дефолтным `SECRET_SALT`: не заявляем компрометацию как факт; при подозрении — ротация соли/инвалидация сессий по решению владельца.
-- RIVU-19: финальный набор скриншотов `renders/RIVU-19/after` и живой стенд для владельца — ожидаются по завершении потока.
+- RIVU-19: выполнен; владельцу — посмотреть живой стенд `http://127.0.0.1:8090` (`mike / rivulet-demo-2026`, handoff §2.4) и `renders/RIVU-19/after/` + `renders/RIVU-19/compare/`; открытый пункт — перезапустить авто-ревью Capy на PR #19 при доступных кредитах или проверить diff PR #19 вручную.
