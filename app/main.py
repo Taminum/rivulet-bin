@@ -20,6 +20,7 @@ from fastapi.responses import (
     PlainTextResponse,
 )
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.paths import STATIC_DIRECTORY
@@ -54,6 +55,16 @@ _SENSITIVE_PATH_PREFIXES = (
 
 def _is_sensitive_path(path: str) -> bool:
     return any(path == prefix or path.startswith(prefix) for prefix in _SENSITIVE_PATH_PREFIXES)
+
+
+_HTTP_ERROR_KEYS = {
+    400: ("error.bad_request_title", "error.bad_request_message"),
+    403: ("error.forbidden_title", "error.forbidden_message"),
+    404: ("error.not_found_title", "error.not_found_message"),
+    405: ("error.not_found_title", "error.not_found_message"),
+    410: ("error.gone_title", "error.gone_message"),
+    429: ("error.rate_limited_title", "error.rate_limited_message"),
+}
 
 
 def _redact_edit_keys(value: object) -> object:
@@ -188,6 +199,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["Service-Worker-Allowed"] = "/"
         response.headers["Cache-Control"] = "no-cache"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        return response
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+        headers = getattr(exc, "headers", None)
+        if wants_json_error(request) or request.url.path.startswith(("/api/", "/raw/")):
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=headers)
+        title_key, message_key = _HTTP_ERROR_KEYS.get(
+            exc.status_code,
+            ("error.request_failed_title", "error.request_failed_message"),
+        )
+        response = _render_error_page(
+            request,
+            resolved_settings,
+            status_code=exc.status_code,
+            title_key=title_key,
+            message_key=message_key,
+        )
+        if headers:
+            for name, value in headers.items():
+                response.headers.setdefault(name, value)
         return response
 
     @app.exception_handler(CSRFError)

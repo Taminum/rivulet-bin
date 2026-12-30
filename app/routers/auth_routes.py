@@ -75,9 +75,9 @@ def register_form(
 @router.post("/register", response_class=HTMLResponse)
 def register(
     request: Request,
-    username: str = Form(...),
-    password: str = Form(...),
-    confirm_password: str = Form(...),
+    username: str = Form(default=""),
+    password: str = Form(default=""),
+    confirm_password: str = Form(default=""),
     next_path: str = Form(default="/account"),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),
@@ -167,8 +167,8 @@ def login_form(
 @router.post("/login", response_class=HTMLResponse)
 def login(
     request: Request,
-    username: str = Form(...),
-    password: str = Form(...),
+    username: str = Form(default=""),
+    password: str = Form(default=""),
     next_path: str = Form(default="/account"),
     csrf_token: str = Form(default=""),
     session: Session = Depends(get_session),

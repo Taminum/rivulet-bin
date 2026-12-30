@@ -17,7 +17,7 @@
     --ink: #131a1d;
     --ink-2: #3c484e;
     --soft: #5b686e;
-    --faint: #879399;
+    --faint: #5f6c72;
     --line: rgba(19, 26, 29, .10);
     --line-strong: rgba(19, 26, 29, .18);
     --accent: #b4531f;
@@ -26,7 +26,7 @@
     --on-accent: #fffaf6;
     --accent-soft: #f6e5db;
     --accent-softer: #fbf2ec;
-    --ok: #2b7a5b;
+    --ok: #287256;
     --ok-soft: #e2f0ea;
     --warn: #8f5712;
     --warn-soft: #f7ead4;
@@ -37,7 +37,7 @@
     --kind-py-bg: #e4ecf7;
     --kind-py-ink: #35548c;
     --kind-link-bg: #e1f0e9;
-    --kind-link-ink: #2b7a5b;
+    --kind-link-ink: #287256;
     --kind-neutral-bg: #eef2f2;
     --kind-neutral-ink: #56646a;
     --shadow-1: 0 1px 2px rgba(19, 26, 29, .05), 0 1px 1px rgba(19, 26, 29, .03);
@@ -47,10 +47,10 @@
     --code-bg: #f6f8f8;
     --code-ink: #162024;
     --code-line: rgba(19, 26, 29, .10);
-    --code-faint: #849096;
+    --code-faint: #5f6c72;
     --tok-k: #a84a18;
     --tok-s: #236b7a;
-    --tok-c: #7c8a90;
+    --tok-c: #5f6c72;
     --tok-f: #3b4f9e;
     --tok-n: #9a5c14;
     --tok-t: #6b5a3a;
@@ -92,7 +92,7 @@ html[data-theme="dark"] {
     --ink: #e9eeee;
     --ink-2: #c4cdd1;
     --soft: #93a0a5;
-    --faint: #69767c;
+    --faint: #8a979c;
     --line: rgba(233, 238, 238, .09);
     --line-strong: rgba(233, 238, 238, .17);
     --accent: #e8855a;
@@ -122,7 +122,7 @@ html[data-theme="dark"] {
     --code-bg: #0e1418;
     --code-ink: #e4ebec;
     --code-line: rgba(233, 238, 238, .08);
-    --code-faint: #637176;
+    --code-faint: #7f8d93;
     --tok-k: #ef9a72;
     --tok-s: #8fd3df;
     --tok-c: #74838a;
@@ -6093,6 +6093,10 @@ html:not(.js) .diff-scroll {
         display: none;
     }
 
+    .topbar-actions > .btn:not(.keep) {
+        display: none;
+    }
+
     .topbar .btn.keep .btn-label,
     .topbar .btn kbd {
         display: none;
@@ -6797,6 +6801,21 @@ html:not(.js) .diff-scroll {
         right: 6px;
         bottom: 6px;
         width: calc(100vw - 12px);
+    }
+}
+
+@media (max-width: 480px) {
+    .screen-edit .brand-name {
+        display: none;
+    }
+
+    .screen-edit .topbar {
+        gap: 4px;
+    }
+
+    .screen-edit .topbar-actions,
+    .screen-edit .topbar-user {
+        gap: 4px;
     }
 }
 

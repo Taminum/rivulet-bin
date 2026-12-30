@@ -16,7 +16,7 @@ from tests.helpers import extract_csrf_token, publish_paste
 from tests.session_helpers import edit_key_from_success
 
 CHECKBOX_RE = re.compile(
-    r'<input type="checkbox" class="task-checkbox" data-task-index="(\d+)"( checked)?( disabled)?>'
+    r'<input type="checkbox" class="task-checkbox" data-task-index="(\d+)"( checked)?( disabled)?(?: aria-label="[^"]*")?>'
 )
 
 TASK_CASES = {
@@ -430,3 +430,11 @@ def test_note_toggle_http_matches_rendered_indices(client):
         note = session.get(Note, note_id)
         assert note is not None
         assert note.content == "- [ ] parent\n    - [x] child\n\n1. [ ] ordered"
+
+
+def test_task_checkboxes_have_accessible_labels():
+    content = "- [ ] Rotate staging keys\n- [x] Archive backups\n    - [ ] Nested step\n"
+    rendered = str(apply_task_lists(render_markdown(content), True))
+    labels = re.findall(r'class="task-checkbox"[^>]*aria-label="([^"]*)"', rendered)
+    assert labels == ["Rotate staging keys", "Archive backups", "Nested step"]
+    assert 'aria-label="Rotate staging keys"' in rendered
