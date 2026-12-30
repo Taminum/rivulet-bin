@@ -1,0 +1,387 @@
+# RIVU-04 Revitalization — handoff владельцу и Джемме (ТЗ §7)
+
+Дата: 2026-12-30. Статус: **RC готов к приёмке владельцем и независимому аудиту Джеммой; не мержить без решения владельца.** Команда не ставит финальный штамп «принято».
+
+Документы пакета:
+
+- [Матрица закрытия обоих ревью](closure-matrix.md) — 44 строки: 41 `fixed-in-branch`, 3 `deferred` (CM-41, CM-43, CM-44), раздел находок ревью слайсов Round 1–3, покрытие всех ID Gemma и Capy RIVU-3.
+- [Продуктовые решения и компромиссы](decisions.md) — D-01…D-15 и решения, остающиеся за владельцем.
+- [План программы](plan.md) — волны, потоки, границы владения.
+- [Security model](../security.md), [PDF export](../pdf-export.md), [Revisions & retention](../revisions.md), [README](../../README.md).
+
+---
+
+## 1. Release candidate
+
+- **Ветка / PR:** `revitalization` → `main`, draft PR **#5** — https://github.com/Taminum/rivulet-bin/pull/5 (base `main` = `f2acec5`, не изменялся).
+- **SHA на момент подготовки пакета:** `c109d1c167addc884ba6bc8d5a28acb49392db72` (мерж PR #17, B.2 фаза B).
+- **Финальный SHA:** голова `revitalization` после последних мержей — документационного PR волны 4 и возможных фиксов RIVU-19; проверять `gh pr view 5 --repo Taminum/rivulet-bin --json headRefOid`. Draft не снимать и не мержить без решения владельца.
+- **CI на `c109d1c`** (run [`52663264548`](https://github.com/Taminum/rivulet-bin/actions/runs/52663264548)): 7/7 jobs зелёные — `lint`, `pytest`, `postgres`, `browser-e2e`, `dependency-audit` (non-blocking, отчёт), `container-smoke`, `docker`.
+
+### Changelog по трекам
+
+| Трек | Что сделано | PR / коммит |
+| --- | --- | --- |
+| **P0-01** | Модель видимости `unlisted` (default) / `public` / `private`; единый `app/access.py` (доступ, expiry, публичный поиск, keyed-доступ); legacy → `unlisted`; приватные/шифрованные/view-limited/истёкшие исключены из поиска и всех точек выдачи; каскадная очистка; keyed-ссылки и keyed-toggle. | PR #7 (`a499b43`) + фикс ревью (`38763c7`) |
+| **P0-02** | Атомарный расход просмотров (`UPDATE ... WHERE view_count < expire_after_views`, SQLite WAL + retry, PG `FOR UPDATE`); страница «Открыть» `POST /open/{slug}`; 600-секундный HMAC reveal-грант (привязка к поколению пасты); raw/PDF только в рамках гранта; `no-store`/noindex/no OG; гонки custom slug и ревизий; ревизия при toggle; grace 600 с для сожжённых строк. | PR #8 (`7a63e81`) + фиксы (`67297bf`) |
+| **P0-03** | Строгая URL-валидация `app/urls.py` (только `http`/`https`, без userinfo/опасных схем) для publish/edit/import/bookmarks; legacy-ссылки не активны и исправимы; live preview через серверный `POST /preview` (тот же sanitized pipeline, encrypted — локально); CSP `script-src 'self'` без `unsafe-inline`, `theme-init.js`; wiki только вне `<code>`/`<pre>`; безопасные ревизии/diff. | PR #10 (`92e456b`) + фикс (`ab484f2`) |
+| **P0-04** | SSRF-защита title-fetch (пошаговая валидация редиректов, один DNS-резолв на хоп, пиннинг IP, запрет private/loopback/link-local/CGNAT/Tailscale/metadata/multicast/reserved/IPv4-mapped/NAT64/6to4/Teredo, порты 80/443, 3 с / 64 KiB / 3 редиректа); `ENABLE_TITLE_FETCH`; ThreadPoolExecutor 4 слота; rate limit 10/мин; отказ не ломает публикацию. | PR #3 (`89288f1`), PR #10 (`92e456b`) |
+| **P0-05** | CSRF первого визита; `SECRET_SALT` fail-closed; POST-логаут с CSRF; `session_version` + `session_epoch` + nonce, инвалидация после logout/смены пароля/удаления аккаунта; Secure/HttpOnly/SameSite по доверенной схеме; POST `/edit/{slug}/delete` по ключу; смена пароля и удаление аккаунта; rate limits + очистка + dummy PBKDF2; `FORWARDED_ALLOW_IPS`; Swagger/ReDoc/OpenAPI off в production; `PUBLIC_BASE_URL`/Host validation; `hmac.compare_digest`. | PR #2 (`ab6f4d2`), PR #6 (`fc0ea5a`) + фиксы (`a7ae0aa`) |
+| **P1-01** | Alembic `0001_baseline` + `0002_revitalization_schema` (legacy f2acec5 → head без потери данных; `visibility`, `session_version`/`session_epoch`, булевы default, `TIMESTAMPTZ` UTC на PG, sequences, SQLite rebuild); `docker-entrypoint.sh`; runtime-DDL удалён; UTC везде; CI `postgres` с rehearsal backup/restore. | PR #11 (`f13a3c8`) |
+| **P1-02** | Экспорт/импорт профиля v2 (`manifest.excluded`/`notes`, `is_encrypted`, stickers, wiki links, revisions, expiry/views, настройки); транзакционный импорт с лимитами (25 MB, 1000/секция, 200 ревизий/паста, 5000 всего), отчёт imported/skipped/duplicates/conflicts; E2E: Save до расшифровки, slug-scoped ключи, очистка на pagehide, отсутствие plaintext на сервере. | PR #9 (`e1ac0da`) |
+| **P1-03** | Live preview под CodeMirror; единый сканер чек-листов (`app/task_lists.py`) для render/toggle/preview/notes/history; wiki вне code; единый `app/syntaxes.py` + `POST /detect-syntax`; PDF (DejaVuSans, перенос, многостраничность, 404/403/422/501); retention-политика, `docs/revisions.md`, `scripts/revision_metrics.py`. | PR #13 (`aa8b300`) + follow-up PR #14 (`9d5d1ad`) |
+| **P1-04** | PWA: `/sw.js` scope `/`, кэш только `/static/` версионированный, offline-заглушка, PNG-иконки; reserved slugs (21 маршрут) + legacy-доступ через `/raw`; пагинация профиля 24/стр и SQL-фильтры (3000 записей: ~3.5 с → ~60 мс); i18n-паритет; модалки/Escape/clipboard/URL закладок. | PR #12 (`c69a374`) |
+| **P2** | `lifespan`, `app/paths.py` (пути от `__file__`), healthcheck Compose/Dockerfile, digest-пиннинг; lock-файлы с SHA-256; `bleach` → `nh3`; `tree_sitter_languages` → `tree-sitter-language-pack`; ruff, pip-audit, 7 CI jobs; декомпозиция `services.py` 4040 → 2193 строк; vendor-лицензии; перф-замеры; README/`.env.example`/docs. | PR #15 (`adf9208`) |
+| **UX** | B.2 «Refined Workbench»: дизайн-система и основные экраны (home/view/edit/success/auth/search/about/confirm/expired/no-access/error), command palette, тихий режим, share-диалог; кабинет B.2 (карточки/компакт/инспектор/фильтры/настройки), экран сравнения ревизий (split/inline, base64 payload, `revision_diff.py`), удаление compatibility-CSS. | PR #16 (`237faa0`), PR #17 (`c109d1c`) |
+| **Волна 4** | Финальная матрица закрытия, decisions, этот handoff; сверка README/docs с кодом; чистая установка и smoke; обновление draft PR #5. | этот PR (docs-only) |
+
+### Матрица и компромиссы — кратко
+
+Полная матрица — [closure-matrix.md](closure-matrix.md). Все находки Gemma (K1–K6, 5.2, 5.3, 5.4) и Capy RIVU-3 (K1–K3, S1–S12, M1–M9) покрыты; совпадающие сведены в одну строку с двумя source refs. Итог: 41 `fixed-in-branch`, 3 `deferred` — CM-41 (неотслеживаемые SVG в основном клоне владельца, вне репо), CM-43 (лицензия проекта — решение владельца), CM-44 (остаточный Pillow advisory — принятие риска владельцем). Находки автоматического ревью слайсов Round 1–3 (включая 2 high в PR #8/#10) исправлены или обоснованы в отдельном разделе матрицы.
+
+Ключевые компромиссы (детали — [decisions.md](decisions.md)):
+
+- **Видимость:** `unlisted` по умолчанию; `public` только явно; `private` — владелец/коллабораторы/держатель `edit_key`; legacy → `unlisted`; публичный поиск только по `public`, не шифрованным, не view-limited и не истёкшим.
+- **Burn/raw:** страница «Открыть» → `POST /open` → атомарный расход → HMAC-грант 600 с; raw/PDF для ограниченных только в рамках гранта; бессрочные — без лишнего шага; сожжённые строки живут grace 600 с, затем чистятся.
+- **Права анонимного автора:** edit-ключ = редактирование/удаление, но не владение; первый вошедший редактор анонимной пасты — коллаборатор, не owner; ownership только при публикации вошедшим.
+- **PWA/offline:** scope `/`, кэш только статики `/static/`, навигации network-only с offline-заглушкой; приватные страницы не кэшируются; полный offline не обещается.
+- **Ревизии/retention:** история не обрезается автоматически; каждое создание/сохранение/toggle пишет ревизию; метрики объёма; очистка только явная после backup/подтверждения.
+- **Swagger off:** `/docs`, `/redoc`, `/openapi.json` выключены в production, включаются `ENABLE_API_DOCS=1`.
+- **Миграции/UTC:** Alembic baseline + 0002, все метки UTC (`TIMESTAMPTZ` на PG, naive UTC на SQLite), startup без DDL; `alembic upgrade head` обязателен до старта (Docker entrypoint делает сам).
+- **Зависимости/лицензии:** `nh3` вместо `bleach`, `tree-sitter-language-pack` вместо `tree_sitter_languages`, `alembic`, lock-файлы с хешами, DejaVuSans + лицензии vendor; DOMPurify не добавлялся (серверный `/preview`); лицензия проекта и принятие Pillow CVE — за владельцем.
+
+---
+
+## 2. Стенд для приёмки и аудита
+
+Требования: Python 3.11 (локально проверено на 3.11.9; CI — 3.11.18), опционально Node 22 для JS-харнессов, Docker + Compose для контейнерного стенда, PostgreSQL 16 (Compose или отдельный). Для всех работ — только синтетические данные и локальные dev-credentials; боевые `.env`, БД, paste/edit/decryption keys и production-ключи не использовать.
+
+### 2.1. Локальный SQLite (чистая установка — проверена в волне 4)
+
+```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+# Linux/macOS: source .venv/bin/activate
+
+pip install --require-hashes -r requirements-dev.txt   # или requirements.txt для runtime без тестов
+
+# Секрет стенда (не production): сгенерируйте случайный и держите только в окружении
+python -c "import secrets; print(secrets.token_hex(32))"
+export SECRET_SALT="<сгенерированное значение>"        # PowerShell: $env:SECRET_SALT="..."
+export ENVIRONMENT=development
+export ENABLE_TITLE_FETCH=0                            # стенд без внешних запросов
+export DATABASE_URL="sqlite:///./stand.db"             # или оставьте дефолт sqlite:///./pastebin.db
+
+alembic upgrade head
+uvicorn app.main:app --host 127.0.0.1 --port 15212
+# в другом терминале:
+curl -fsS http://127.0.0.1:15212/healthz               # {"status":"ok"}
+```
+
+Важно: обычный `uvicorn app.main:app` **не читает `.env`** сам; используйте переменные окружения или `uvicorn app.main:app --env-file .env` (`python-dotenv` входит в runtime-lock). Без `SECRET_SALT` в development приложение стартует с эфемерной случайной солью (сессии сбрасываются при рестарте); в production отсутствие/плейсхолдер соли — отказ старта.
+
+Проверенный результат чистой установки (свежий venv, Windows, Python 3.11.9): `pip install --require-hashes -r requirements-dev.txt` — успешно; `alembic upgrade head` — `0001_baseline` → `0002_revitalization_schema`; `uvicorn` → `/healthz` 200 `{"status":"ok"}`; публикация unlisted markdown с кириллицей/чек-листом/вики → 303; success/view/raw/PDF 200 (`%PDF`, 13 766 байт); unlisted не попал в публичный `/search`; `/sw.js` с `Service-Worker-Allowed: /` и `Cache-Control: no-cache`; `/docs` 200 в development; несуществующий slug 404; **SMOKE OK**.
+
+### 2.2. Docker Compose + PostgreSQL
+
+```bash
+cp .env.example .env
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+В `.env` задайте:
+
+- `SECRET_SALT` — сгенерированное случайное значение (пустой → Compose не стартует; известный плейсхолдер → приложение падает на старте);
+- `POSTGRES_PASSWORD` — уникальный dev-пароль (не `change-me-before-production`), `POSTGRES_USER` — при желании другой;
+- `DATABASE_URL=postgresql+psycopg://<user>:<url-encoded-password>@db:5432/rivulet` — согласован с `POSTGRES_*`;
+- при необходимости `PUBLIC_BASE_URL=https://<ваш-стенд>` (рекомендуется за reverse proxy), `FORWARDED_ALLOW_IPS=<IP/CIDR прокси>` (в Compose по умолчанию `127.0.0.1`), `ENABLE_TITLE_FETCH=0`, `ENABLE_API_DOCS=0`.
+
+Для приёмки **этого RC** собирайте образ из текущего checkout (в `docker-compose.yml` указан опубликованный `ghcr.io/taminum/rivulet-bin:latest`, который до мержа PR #5 содержит предыдущую версию, а не RC):
+
+```bash
+docker compose config          # проверка конфигурации (выполнено локально с dev-.env: rc=0; с пустым SECRET_SALT — ошибка интерполяции)
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
+docker compose ps
+curl -fsS http://localhost:15212/healthz
+```
+
+После мержа PR #5 и публикации образа в GHCR можно запускать опубликованный образ: `docker compose up -d` (без `-f docker-compose.dev.yml`). `docker-entrypoint.sh` выполняет `python -m alembic upgrade head`, затем `exec` Uvicorn; `app` ждёт healthcheck `db` (`postgres:16-alpine`) и имеет собственный healthcheck на `/healthz`. Порт по умолчанию — `15212`.
+
+**Backup / restore / rollback (PostgreSQL):**
+
+```bash
+# Backup до миграции/экспериментов — внутри контейнера БД, чтобы использовать его POSTGRES_USER/POSTGRES_DB.
+# Пишем во временный файл и подменяем предыдущий backup только после успешного pg_dump.
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner --no-privileges' > rivulet-backup.dump.tmp && mv rivulet-backup.dump.tmp rivulet-backup.dump
+
+# Restore в чистую БД (проверка восстановления)
+docker compose exec -T db sh -c 'createdb -U "$POSTGRES_USER" rivulet_restore'
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d rivulet_restore --no-owner --no-privileges' < rivulet-backup.dump
+
+# Восстановление поверх исходной БД (осторожно: перезапишет объекты)
+docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-privileges' < rivulet-backup.dump
+```
+
+Для хостового `pg_dump`/`pg_restore` используйте схему `postgresql://` (не `postgresql+psycopg://`) и клиент **той же мажорной версии**, что и сервер (для PostgreSQL 16 — `postgresql-client-16`, как в CI): более старый `pg_dump` отказывается работать с более новым сервером, а более новый может добавить в dump неподдерживаемый сервером параметр (`SET transaction_timeout = 0`). **SQLite:** остановите приложение и скопируйте файл БД (и `-wal`/`-shm`, если есть) либо `sqlite3 pastebin.db ".backup 'pastebin-backup.db'"`. **Основной rollback:** остановить приложение, восстановить backup и запустить предыдущий образ/версию; `alembic downgrade 0001_baseline` удаляет новые колонки/данные и допустим только на тестовом/стейджинге (никогда не вместо backup). Production-миграцию без разрешения владельца не выполнять.
+
+PG migration/rollback rehearsal (CI `postgres` на `c109d1c`, 351 passed): legacy-схема `f2acec5` с синтетикой → `pg_dump -Fc` до → restore в чистую БД → `alembic upgrade head` → проверка всех сущностей (ID, slug, владельцы, коллабораторы, edit keys, ревизии, ссылки, шифротекст, заметки, закладки, стикеры, visibility, session-поля, expiry/типы) → повторный `upgrade head` (идемпотентно) → `pg_dump` после → restore в чистую БД → проверка и вставка новой строки с дефолтами. `downgrade 0001_baseline` + повторный upgrade покрыты `tests/test_migrations.py`.
+
+**Ограничение среды:** на устройстве Home Docker daemon не запущен, поэтому локально проверены `docker compose config` (с dev-`.env`, и отказ при пустом `SECRET_SALT`) и `alembic`/uvicorn на SQLite; сборка образа, `container-smoke` (запуск контейнера с SQLite, `alembic 0001→0002`, `/healthz` 200, `/` 200) и multi-arch `docker` подтверждены в CI на `c109d1c`.
+
+### 2.3. Синтетические фикстуры
+
+После запуска стенда (SQLite или Compose) выполните скрипт ниже — он создаёт синтетический аккаунт `demo / rivulet-demo-2026` (только для стенда!), markdown-runbook с чек-листом/вики/стикером и двумя ревизиями, python-пасту, публичную markdown-пасту, короткую ссылку, burn-пасту, приватную пасту с ключом, закладку и заметку. Скрипт использует только stdlib и проверен на чистом SQLite-стенде (`SEED OK`). Сохраните как `seed_stand.py` вне репозитория и запустите `python seed_stand.py http://127.0.0.1:15212`.
+
+```python
+from __future__ import annotations
+
+import http.cookiejar
+import re
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+BASE = sys.argv[1].rstrip("/") if len(sys.argv) > 1 else "http://127.0.0.1:15212"
+DEMO_USER = "demo"
+DEMO_PASSWORD = "rivulet-demo-2026"
+
+jar = http.cookiejar.CookieJar()
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+raw_opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect())
+
+
+def get(path: str) -> tuple[int, str, dict]:
+    with opener.open(BASE + path, timeout=10) as resp:
+        return resp.status, resp.read().decode("utf-8", "replace"), {k.lower(): v for k, v in resp.headers.items()}
+
+
+def post(path: str, data: dict) -> tuple[int, dict, str]:
+    body = urllib.parse.urlencode(data).encode()
+    req = urllib.request.Request(BASE + path, data=body, method="POST")
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    try:
+        resp = opener.open(req, timeout=15)
+        return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as exc:
+        return exc.code, {k.lower(): v for k, v in exc.headers.items()}, exc.read().decode("utf-8", "replace")
+
+
+def token_from(html: str) -> str:
+    return re.search(r'name="csrf_token"\s+value="([^"]+)"', html).group(1)
+
+
+def publish(*, content: str, mode: str = "markdown", visibility: str = "unlisted", expires: str = "never",
+            title: str = "", tags: str = "", custom_slug: str = "", syntax: str = "auto") -> tuple[str, str]:
+    status, html, _ = get("/")
+    assert status == 200
+    body = urllib.parse.urlencode({
+        "title": title, "tags": tags, "content": content, "custom_slug": custom_slug,
+        "syntax": syntax, "mode": mode, "expires": expires, "visibility": visibility,
+        "csrf_token": token_from(html),
+    }).encode()
+    req = urllib.request.Request(BASE + "/publish", data=body, method="POST")
+    req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    try:
+        raw_opener.open(req, timeout=15)
+        raise AssertionError("expected redirect after publish")
+    except urllib.error.HTTPError as exc:
+        assert exc.code == 303, (exc.code, exc.read()[:300])
+        location = exc.headers["Location"]
+    slug = location.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+    key = urllib.parse.parse_qs(urllib.parse.urlparse(location).query).get("key", [""])[0]
+    return slug, key
+
+
+status, html, _ = get("/register")
+assert status == 200
+post("/register", {
+    "username": DEMO_USER, "password": DEMO_PASSWORD, "confirm_password": DEMO_PASSWORD,
+    "next_path": "/account", "csrf_token": token_from(html),
+})
+print(f"user: {DEMO_USER} / {DEMO_PASSWORD}")
+
+markdown = (
+    "# Deploy runbook\n\nПроверка релиза и отката.\n\n"
+    "- [ ] Проверить `/healthz`\n- [x] Снять backup\n  - [ ] Проверить restore\n\n"
+    "Связанные материалы: [[stand-python-probe]] и [[stand-public-notes]].\n"
+)
+runbook_slug, runbook_key = publish(content=markdown, title="Deploy runbook", tags="infra,runbook",
+                                    custom_slug="deploy-runbook", syntax="markdown")
+status, html, _ = get(f"/edit/{runbook_slug}?key={urllib.parse.quote(runbook_key)}")
+post(f"/edit/{runbook_slug}", {
+    "key": runbook_key, "title": "Deploy runbook", "tags": "infra,runbook",
+    "content": markdown + "\n## Rollback\n\n1. Остановить приложение.\n2. Восстановить backup.\n",
+    "custom_slug": "deploy-runbook", "syntax": "markdown", "mode": "markdown",
+    "visibility": "unlisted", "stickers": "Проверено на стенде", "csrf_token": token_from(html),
+})
+print(f"paste: /{runbook_slug}  edit: /edit/{runbook_slug}?key={runbook_key}")
+
+python_slug, _ = publish(
+    content="from fastapi import FastAPI\n\napp = FastAPI()\n\n@app.get('/healthz')\ndef healthz():\n    return {'status': 'ok'}\n",
+    mode="code", title="FastAPI health probe", tags="python,probe", custom_slug="stand-python-probe", syntax="python",
+)
+print(f"paste: /{python_slug}")
+public_slug, _ = publish(content="# Public notes\n\nПример публичного материала для проверки `/search`.\n",
+                         mode="markdown", visibility="public", title="Public stand notes", tags="public,demo",
+                         custom_slug="stand-public-notes", syntax="markdown")
+print(f"paste: /{public_slug}")
+link_slug, _ = publish(content="https://example.com/", mode="link", title="Example link", tags="link,demo",
+                       custom_slug="stand-short-link", syntax="text")
+print(f"short link: /{link_slug}")
+burn_slug, _ = publish(content="One-time stand secret: open once and it is consumed.", mode="markdown",
+                       expires="burn", title="Burn demo", tags="burn,demo", custom_slug="stand-burn-demo", syntax="text")
+print(f"burn: /{burn_slug}")
+private_slug, private_key = publish(content="Private stand material; accessible with the key in the URL.",
+                                    mode="markdown", visibility="private", title="Private demo", tags="private,demo",
+                                    custom_slug="stand-private-demo", syntax="text")
+print(f"private: /{private_slug}?key={private_key}")
+
+status, html, _ = get("/account?tab=bookmarks")
+post("/account/bookmarks", {"title": "FastAPI docs", "url": "https://fastapi.tiangolo.com/",
+                            "description": "Reference bookmark for the stand.", "tags": "docs,demo",
+                            "csrf_token": token_from(html)})
+status, html, _ = get("/account?tab=notes")
+post("/account/notes", {"title": "Stand checklist",
+                        "content": "Проверить:\n\n- [ ] `/healthz`\n- [ ] публичный поиск\n- [ ] burn-паста\n",
+                        "tags": "qa,demo", "csrf_token": token_from(html)})
+print("account fixtures: bookmark 'FastAPI docs', note 'Stand checklist'")
+print("SEED OK")
+```
+
+Для миграционного стенда с legacy-данными используйте `tests/legacy_schema.py` (синтетическая схема `f2acec5` + данные) и `tests/test_pg_migration_rehearsal.py` — они же прогоняются в CI `postgres`.
+
+---
+
+## 3. Результаты проверок (реальные цифры)
+
+Все цифры получены на `c109d1c` (CI run `52663264548`) и в свежем venv волны 4 (локально, Windows, Python 3.11.9, `pip install --require-hashes -r requirements-dev.txt`).
+
+| Проверка | Результат | Где / примечание |
+| --- | --- | --- |
+| **Чистая установка из документации** | Успешно: свежий venv → `--require-hashes` install → `alembic upgrade head` (`0001_baseline` → `0002_revitalization_schema`) → `uvicorn` → `/healthz` 200 `{"status":"ok"}` → публикация/просмотр/raw/PDF 200, unlisted не в публичном поиске, `/sw.js` scope-заголовок, `/docs` 200 (dev), 404 | Локально, волна 4; скрипт стенда в `~/.capy/work/rivu-20/stand_smoke.py` (вне репо) |
+| **pytest SQLite** | **350 passed, 2 skipped, 1 warning** (локально 95.97 с; CI 34.76 с) | Skip: `test_pg_migration_rehearsal.py` (нужен `TEST_DATABASE_URL`) и `test_browser_smoke.py` (нужен `RUN_BROWSER_E2E=1`). Warning: `StarletteDeprecationWarning` про `httpx`/`httpx2` в TestClient (не ошибка) |
+| **pytest PostgreSQL 16** | **351 passed, 1 skipped, 1 warning** (41.16 с) | CI job `postgres` на `postgres:16` + `postgresql-client-16`; skip — browser smoke. Включает legacy-rehearsal `f2acec5` с `pg_dump`/`pg_restore` до/после, повторным upgrade и проверкой sequence |
+| **Browser E2E (Playwright)** | **1 passed** (локально 9.79 с; CI `browser-e2e` success) | `tests/test_browser_smoke.py`: home → публикация markdown с чек-листом через CodeMirror → view/XSS-санитизация → toggle + reload → editor preview/save → register/logout/login; 0 console/page/CSP ошибок; артефакты CI `browser-e2e-artifacts`. Дополнительно ручные Chromium-smoke RIVU-16/18 (0 ошибок) |
+| **Node-харнессы** | `e2e_js_harness.mjs` **10/10**; `editor_js_harness.mjs` **10/10**; `sw_harness.mjs` **6/6** | Запускаются локально и входят в pytest через `test_e2e_js.py`/`test_editor_js.py`/`test_pwa.py` |
+| **ruff** | **All checks passed** | `ruff check app tests scripts migrations`; CI job `lint` |
+| **pip-audit** | Runtime и dev: **1 advisory в каждом локе — `pillow 13.0.0`, `CVE-2026-137940`, fix versions пусты**; exit 1 | Локально и CI job `dependency-audit` (намеренно non-blocking, отчёты `pip-audit-runtime.txt`/`pip-audit-dev.txt` в артефактах). `bleach`/`tree_sitter_languages` отсутствуют в локах; `pytest` 9.2.0 (ушёл PYSEC-2026-1845) |
+| **PG migration / rollback rehearsal (#11)** | Успешно в CI `postgres`: legacy-схема → backup → upgrade head → проверка данных → повторный upgrade → backup → restore в чистую БД → проверка + новая строка; **downgrade/re-upgrade** покрыт `tests/test_migrations.py` (SQLite) | Production-миграция не выполнялась; backup/restore/rollback описаны в README и выше |
+| **container-smoke** | CI: single-arch build → run с SQLite → `alembic 0001→0002` → `/healthz` 200 → `/` 200 | Локально Docker daemon недоступен; `docker compose config` проверен локально (валидный dev-`.env` → rc=0; пустой `SECRET_SALT` → ошибка интерполяции) |
+| **docker multi-arch build** | CI job `docker` success (PR — сборка без push) | Push в GHCR только `main`/теги; до приёмки не публикуем |
+| **CI overall** | 7/7 jobs зелёные на `c109d1c` | `lint`, `pytest`, `postgres`, `browser-e2e`, `dependency-audit`, `container-smoke`, `docker` |
+
+### Явные пропуски, ограничения и риски
+
+- **RIVU-19 (UX B.2 фаза C) на момент подготовки пакета ещё выполняется:** финальный набор скриншотов «до/после» ожидается в `~/.capy/artifacts/captain-rivuet-bin/renders/RIVU-19/after`, живой стенд и его URL/креды — в отчёте RIVU-19. Если RIVU-19 найдёт дефекты, они должны быть закрыты/отражены до перевода PR #5 в ready.
+- **Pillow `CVE-2026-137940`** — единственный advisory, fix versions нет; код-путь (`ImageMath`/недоверенные изображения) в приложении недостижим (только текстовый PDF). Требуется явное принятие риска владельцем и обновление lock при выходе фикса.
+- **Docker daemon локально недоступен** — образ/container-smoke проверены только в CI; локально проверены `docker compose config` и SQLite-стенд.
+- **Rate limits in-memory** — один Uvicorn worker (Dockerfile/Compose так и запускают); при multi-worker лимиты умножаются, нужен внешний shared limiter (задокументировано в README/`docs/security.md`).
+- **Бюджет Myers/SequenceMatcher** в `app/revision_diff.py`: на максимальных синтетических входах (99k повторяющихся строк, 5k строк с 500 правками, near-500k-pair) 0.11–0.66 с; при росте `MAX_CONTENT_SIZE`/нагрузки добавить общий бюджет шагов (RIVU-18 Round 3, остаточный риск).
+- **Шифрованные пасты:** совместное редактирование last-write-wins без серверного merge (сервер не видит plaintext); нужен полный `#key=`-фрагмент; потеря ключа = потеря содержимого (честное ограничение, не имитируется).
+- **PDF:** только текст, без подсветки/Markdown-вёрстки; редкие глифы вне DejaVuSans — replacement/ASCII-fallback.
+- **PWA:** только кэш статики + offline-заглушка; полного offline нет.
+- **Лицензия проекта** не назначена (CM-43); неотслеживаемые SVG в основном клоне владельца (CM-41); `marked.min.js` остался в vendor и больше не подключается (кандидат на удаление); в `app.js` остался старый комментарий «bleach pipeline» (косметика).
+
+---
+
+## 4. Скриншоты «до / после» и дизайн B.2
+
+Все кадры — живые скриншоты рабочего приложения (не mockup), сняты на синтетическом стенде. Пути — относительно `~/.capy/artifacts/captain-rivuet-bin/`.
+
+### «До» (текущий интерфейс на `f2acec5` / `89288f1`)
+
+- `renders/RIVU-7/current/` — 31 PNG (1440×900 и 390×844, dark/light): `home-dark.png`, `home-light.png`, `home-filled-dark.png`, `publish-success-dark.png`, `success-dark.png`, `login-dark.png`; `view-code-dark.png`, `view-code-light.png`, `view-markdown-dark.png`, `view-markdown-light.png`, `view-link-dark.png`; `editor-edit-dark.png`, `editor-edit-light.png`; `account-saved-dark.png`, `account-saved-light.png`, `account-shared-dark.png`, `account-notes-dark.png`, `account-bookmarks-dark.png`, `account-links-dark.png`, `account-settings-dark.png`, `share-dialog-dark.png`; `revisions-dark.png`, `revision-compare-dark.png`, `search-dark.png`, `search-light.png`; мобильные `mobile-home-light.png`, `mobile-view-code-dark.png`, `mobile-view-markdown-dark.png`, `mobile-account-saved-dark.png`, `mobile-editor-dark.png`.
+- Концепции и прототипы: `renders/RIVU-7/prototypes/` — `index.html`, `b2-workbench.html`, `concept-a-katalog.html`, `concept-b-pult.html`, `concept-c-tihiy-list.html`, 76 PNG (24 кадра A/B/C + 52 `b2-*.png`, включая 8 композитов «B → B.2»).
+
+### «После» — фаза A (основные экраны)
+
+- `renders/RIVU-16/` — 40 PNG: `home-ru-dark-1440.png`, `home-ru-light-1440.png`, `home-ru-dark-390.png`, `home-expanded-ru-dark-1440.png`, `home-preview-ru-dark-1440.png`, `home-encrypted-expanded-ru-dark-1440.png`, `home-sheet-ru-dark-390.png`, `home-sheet-fields-ru-dark-390.png`, `command-palette-ru-dark-1440.png`, `view-code-ru-dark-1440.png`, `view-code-ru-light-1440.png`, `view-code-ru-dark-390.png`, `view-code-wrap-ru-dark-1440.png`, `view-markdown-ru-dark-1440.png`, `view-markdown-ru-light-1440.png`, `view-markdown-ru-dark-390.png`, `view-markdown-en-dark-1440.png`, `view-quiet-ru-dark-1440.png`, `view-encrypted-ru-dark-1440.png`, `share-dialog-ru-dark-1440.png`, `edit-ru-dark-1440.png`, `edit-ru-light-1440.png`, `edit-ru-dark-390.png`, `edit-fullscreen-ru-dark-1440.png`, `edit-encrypted-ru-dark-1440.png`, `edit-mobile-preview-ru-dark-390.png`, `confirm-burn-ru-dark-1440.png`, `success-ru-dark-1440.png`, `success-encrypted-ru-dark-1440.png`, `login-ru-dark-1440.png`, `register-ru-dark-1440.png`, `search-ru-dark-1440.png`, `search-en-dark-1440.png`, `about-ru-dark-1440.png`, `about-en-dark-1440.png`, `expired`/`no-access`/`error` состояния (`no-access-ru-dark-1440.png` и др.), `account-ru-dark-1440.png`, `revisions-ru-dark-1440.png`.
+
+### «После» — фаза B (кабинет и ревизии)
+
+- `renders/RIVU-18/` — 44 PNG: `account-saved-cards-{ru,en}-dark-1440.png`, `account-saved-cards-ru-light-1440.png`, `account-saved-cards-en-light-1440.png`, `account-saved-cards-ru-dark-390.png`, `account-saved-compact-ru-dark-1440.png`, `account-saved-compact-ru-dark-390.png`, `account-saved-inspector-{ru,en}-dark-1440.png`, `account-saved-inspector-ru-light-1440.png`, `account-saved-filter-ru-dark-1440.png`, `account-saved-empty-ru-dark-1440.png`, `account-filters-ru-dark-390.png`, `account-bookmarks-{ru,en}-dark-1440.png`, `account-bookmarks-ru-light-1440.png`, `account-bookmark-dialog-ru-dark-1440.png`, `account-notes-{ru,en}-dark-1440.png`, `account-notes-ru-dark-390.png`, `account-note-preview-ru-dark-1440.png`, `account-links-{ru,en}-dark-1440.png`, `account-settings-{ru,en}-dark-1440.png`, `account-settings-ru-light-1440.png`, `account-settings-ru-dark-390.png`, `account-share-dialog-ru-dark-1440.png`; ревизии — `revisions-split-{ru,en}-dark-1440.png`, `revisions-split-en-light-1440.png`, `revisions-split-ru-light-1440.png`, `revisions-split-ru-dark-390.png`, `revisions-inline-{ru,en}-dark-1440.png`, `revisions-inline-ru-light-1440.png`, `revisions-expanded-ru-dark-1440.png`, `revisions-compare-v1-{ru,en}-dark-1440.png`, `revisions-preview-ru-dark-1440.png`, `revisions-snapshot-{ru,en}-dark-1440.png`, `revisions-snapshot-ru-light-1440.png`, `revisions-snapshot-ru-dark-390.png`.
+
+### Финальный набор
+
+- `renders/RIVU-19/after/` — полный финальный набор «до/после» (desktop/mobile, светлая/тёмная тема, EN/RU, критичные состояния), живой стенд и его URL/креды готовит поток RIVU-19. На момент подготовки этого handoff каталог ещё не сформирован (поток в работе); при приёмке проверяйте `renders/RIVU-19/after/` и отчёт `reports/RIVU-19.md`.
+
+### Дизайн B.2 «Refined Workbench» — чем отличается от старого шаблонного подхода
+
+Старый интерфейс (`f2acec5`) был узнаваемым «AI SaaS-шаблоном»: стеклянная шапка с `backdrop-filter`, полупрозрачные карточки `.surface` с одинаковой тенью и радиусом 10px, две дрейфующие фиолетово-голубые кляксы на фоне, градиентные CTA `#5e6ad2 → #0891b2`, одна универсальная карточка для редактора/просмотра/ревизий/настроек, 4-колоночная сетка кабинета с 6 равнозначными кнопками на карточке, шумная строка метаданных и дублирующий h1, форма из 6 полей в шапке, выталкивающая редактор на мобильном за первый экран, сырые i18n-ключи поверх русского UI, тёмный градиентный квадрат совы, плохо читаемый в 24–32px.
+
+B.2 «Refined Workbench» (выбран владельцем из трёх концепций RIVU-7, доработан по 7 заметкам) строит собственный визуальный язык:
+
+- **Композиция как инструмент:** верхний топбар + нижний статус-бар; главная — рабочий стол с полноценным редактором, панель публикации по умолчанию свёрнута в рейл 46px, быстрый путь «вставил → `Ctrl/⌘+Enter` → ссылка скопирована», быстрая полоса с чипами дефолтов и кнопкой «Настроить…»; на мобильном панель — прокручиваемый нижний лист, все поля достижимы. Просмотр — содержание на первом месте: код-панель с гуттером/переносом строк/тихим режимом `F`, markdown-документ без дублирующего h1, share-диалог с главной ссылкой и вторичными Raw/PDF/edit (с предупреждением о правах). Редактор — сплит source/preview на десктопе, source-first на мобильном, полноэкранный режим, индикатор ревизий. Кабинет — «Каталог @username» с сегментированными вкладками, сайдбаром фильтров (поиск/календарь/теги/сводка), сортировкой, карточками и компактными строками, опциональным инспектором (только saved/compact/≥1121px, по умолчанию выкл.). Ревизии — отдельный экран: выбор базы, split/inline diff, свёрнутые неизменённые строки, read-only снапшоты, мобильный inline-режим.
+- **Визуальный язык:** слоистый графит в тёмной теме (`#10171b`/`#192327`/`#202b31`) и прохладная бумага в светлой (`#edf1f0`/`#f9fbfa`/`#fff`); приглушённый терракотово-оранжевый акцент (`#e8855a` dark / `#b4531f` light, контраст AA 4.83–15.46:1); Inter для всего интерфейса, моно (Cascadia Mono/Consolas) только для кода, слага, line/col, счётчиков и `kbd`; рамки 1px, радиусы 4–8px, мягкие тени и тональные слои вместо стекла/градиентов/неона; светлая и тёмная темы спроектированы раздельно; геометрический чип-сова с янтарными глазами вместо тёмного градиентного квадрата; ОС-адаптивные подсказки (`⌘`/`Ctrl`), `aria`/focus/reduced motion, адаптив 1120/760/420, EN/RU с паритетом 584/584.
+- **Техническая дисциплина:** Jinja2 SSR + vanilla JS без сборщиков/CDN; CSP `script-src 'self'` без inline-скриптов/`on*`/`style=` в новой разметке; zero-knowledge encrypted-потоки и тестовые хуки сохранены; diff-строки ревизий не рендерятся сервером в HTML (base64 payload + DOM через `createElement`/`textContent`); серверные фильтры/пагинация 24/стр сохранены.
+- **Три небольших оригинальных улучшения:** command palette (`Ctrl/⌘K`), тихий режим чтения/редактора (`F`), расширенный share-диалог «один главный + вторичные» с явным предупреждением о правах edit-ссылки.
+
+---
+
+## 5. Зависимости, изменения контрактов, долг, риски и следующие шаги
+
+### 5.1. Новые зависимости и изменения контрактов
+
+| Изменение | Решение / причина | Где |
+| --- | --- | --- |
+| `nh3` вместо `bleach` | `bleach` deprecated (6.4.0 — финальный релиз); allow-list сохранён, `<script>`/`<style>` удаляются с содержимым | `requirements.in`, `app/rendering.py`, D-14 |
+| `tree-sitter` + `tree-sitter-language-pack` вместо `tree_sitter_languages` | старый пакет заброшен (1.10.2, колёса до Python 3.12); апстрим рекомендует language-pack | `requirements.in`, `app/validation.py`, D-14 |
+| `alembic` | формальные миграции, baseline + 0002, entrypoint | `requirements.in`, `migrations/`, D-13 |
+| Lock-файлы с SHA-256 | `requirements.in`/`requirements-dev.in` → universal-локи; `--require-hashes` в Docker/CI | `requirements*.txt`, D-14 |
+| `playwright` (dev-only) | браузерный smoke в CI; не входит в runtime-лок/образ | `requirements-dev.in`, CI `browser-e2e` |
+| `DejaVuSans.ttf` (vendor) | Unicode PDF (кириллица/CJK/эмодзи), лицензия Bitstream Vera/DejaVu | `app/static/vendor/dejavu/` |
+| DOMPurify | не добавлялся: выбран серверный `POST /preview` (один pipeline с view) | `app/routers/paste_routes.py`, D-14 |
+| Vendor-лицензии | Inter OFL 1.1, CodeMirror MIT, marked MIT, DejaVu; `vendor/README.md` | `app/static/vendor/` |
+| Видимость | `pastes.visibility` (`unlisted`/`public`/`private`), legacy → `unlisted`; публичный поиск только `public` без шифрованных/limited/expired | миграция `0002`, `app/access.py`, D-01 |
+| Burn/raw | confirm-страница `GET /{slug}`, `POST /open/{slug}`, reveal-cookie 600 с, raw/PDF только в гранте, `no-store`/no OG | `app/security.py`, `app/routers/paste_routes.py`, D-02 |
+| Права | edit-ключ = edit/delete, не ownership; первый вошедший редактор — коллаборатор; `POST /edit/{slug}/delete` | `docs/security.md`, D-03 |
+| Сессии | новый формат токена (`user_id:issued_at:session_version:session_epoch:nonce` + HMAC); старые cookie недействительны — один повторный вход; logout только POST+CSRF; Secure по схеме | `app/auth.py`, `app/security.py`, D-08 |
+| `SECRET_SALT` | fail-closed: пустая/плейсхолдеры отклоняются; production без соли — отказ старта; dev без переменной — эфемерная соль + warning | `app/config.py`, README, D-08 |
+| URL/CSP | только `http`/`https` в link/import/bookmarks; legacy-небезопасные ссылки не активны и исправимы; CSP `script-src 'self'` без `unsafe-inline`; `theme-init.js`; wiki вне code | `app/urls.py`, `app/main.py`, D-08 |
+| Title-fetch | `ENABLE_TITLE_FETCH` (default on), ThreadPoolExecutor 4 слота, rate limit 10/мин, SSRF-пиннинг, таймаут 3 с | `app/metadata_fetch.py`, D-07 |
+| API docs / proxy | `/docs`,`/redoc`,`/openapi.json` off в production (`ENABLE_API_DOCS=1` включает); `PUBLIC_BASE_URL`; Host validation; `FORWARDED_ALLOW_IPS` (Compose default `127.0.0.1`) | `app/config.py`, `app/main.py`, `docker-compose.yml`, D-06 |
+| Импорт/экспорт | формат v2 (`version: 2`, `manifest.excluded`/`notes`), v1 импортируется; транзакционность, лимиты, отчёт конфликтов | `app/transfer.py`, D-08/README |
+| Ревизии | `event` created/saved/toggled; toggle пишет ревизию; история не обрезается; метрики `scripts/revision_metrics.py` | `docs/revisions.md`, D-05 |
+| Reserved slugs | 21 top-level маршрут; legacy-конфликты через `/raw` + переименование | `app/config.py`, D-14/README |
+| PWA | `/sw.js` scope `/`, кэш только `/static/` с версией из `?v=`, offline-заглушка, PNG-иконки | `app/static/sw.js`, `manifest.json`, D-04 |
+| Схема/UTC | `visibility`, `session_version`, `session_epoch`, булевы default, `TIMESTAMPTZ` на PG; Alembic обязателен до старта; runtime-DDL удалён | `migrations/`, `app/database.py`, D-13 |
+
+### 5.2. Известные ограничения и остаточный долг
+
+- **Pillow `CVE-2026-137940`** (без fix): принятие риска владельцем; `dependency-audit` non-blocking; обновить lock при выходе фикса.
+- **Лицензия проекта** не назначена (CM-43).
+- **Single-worker rate limits:** in-memory лимитер; multi-worker не поддерживается без внешнего shared-хранилища (задокументировано).
+- **Myers/SequenceMatcher:** ограничены edit distance и числом совпадающих пар; на текущих максимумах 0.11–0.66 с; добавить общий бюджет шагов при росте `MAX_CONTENT_SIZE`/нагрузки.
+- **Шифрованные пасты:** last-write-wins при совместном редактировании, нужен полный `#key=`-фрагмент; потеря ключа необратима; сервер не видит plaintext/ключ.
+- **PDF:** только текст, без подсветки/Markdown; редкие глифы — replacement/ASCII-fallback.
+- **PWA:** нет полного offline; кэшируется только статика.
+- **Legacy-хвосты:** `marked.min.js` в vendor не подключается (кандидат на удаление); старый комментарий «bleach pipeline» в `app.js`; неотслеживаемые SVG в основном клоне владельца (CM-41); `PUBLIC_BASE_URL` рекомендуется в production (без него синтаксически валидный подменённый `Host` может влиять на ссылки поиска, хотя кривой Host отклоняется).
+- **RIVU-19** — финальная браузерная верификация/скриншоты/живой стенд ещё в работе на момент этого handoff.
+
+### 5.3. Риски обновления (с существующей установки)
+
+1. **Миграция legacy-БД:** обязателен backup (`pg_dump -Fc`/копия SQLite) и проверенный restore. `alembic upgrade head` обновляет `f2acec5` и более старые установки без потери данных: `visibility` → `unlisted`, `session_epoch` бэкфилл, булевы default, naive `expire_at` → `TIMESTAMPTZ` UTC на PG, `creator_id`/`last_editor_id` из `owner_id`, синхронизация sequences; повторный запуск идемпотентен. Docker-образ мигрирует автоматически в `docker-entrypoint.sh`; локальный запуск требует ручного `alembic upgrade head` до старта (иначе понятная ошибка). Откат — restore backup + предыдущий образ; `alembic downgrade` destructive и только для тестов/стейджинга.
+2. **Сессии:** после #6 старые cookie недействительны — все браузеры один раз выходят и входят заново. Если установка подозревается в использовании дефолтного `SECRET_SALT`, смена соли также инвалидирует сессии и reveal-гранты (решение владельца).
+3. **CSP/URL-валидация:** inline-скрипты/обработчики больше не выполняются (CSP `script-src 'self'`); сторонние встраивания/расширения, полагавшиеся на `unsafe-inline`, могут перестать работать. Ранее сохранённые небезопасные `link`-пасты и закладки не удаляются и не редиректят: показываются как текст с предупреждением, владелец может исправить URL в редакторе/кабинете. Wiki-ссылки внутри `<code>`/`<pre>` больше не раскрываются.
+4. **Legacy reserved slugs:** пасты с `search`/`revisions`/`toggle`/`redoc` и др. не удаляются: доступны через `/raw/{slug}`, в кабинете предупреждение и переименование; прямые публичные URL таких паст могли и раньше конфликтовать с маршрутами.
+5. **Шифрованные пасты:** формат не менялся; для редактирования нужен полный `#key=`-фрагмент; экспорт v2 хранит только шифротекст; потеря ключа необратима.
+6. **Burn/view-limited:** поведение изменилось осознанно — теперь подтверждение «Открыть», raw/PDF только в рамках 600-секундного гранта, `no-store`; ссылки/боты/превью не сжигают материал.
+7. **Импорт v2:** свои slug/URL закладок/контент заметок пропускаются идемпотентно; slug другого владельца получает новый slug; истёкшие/невалидные элементы пропускаются и считаются; архив не содержит edit/decryption keys.
+8. **Reverse proxy:** обязательно настроить `FORWARDED_ALLOW_IPS` (не `*`), `PUBLIC_BASE_URL` (рекомендуется), HTTPS; иначе `Secure` cookie/rate limit по IP могут работать неверно.
+9. **Docker/GHCR:** `main` не тронут; GHCR `latest` обновится только после мержа PR #5 и push в `main`. До этого для стенда используйте локальную сборку `docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d` или локальный SQLite.
+
+### 5.4. План следующих шагов
+
+1. **Владелец:** ознакомиться с handoff, матрицей и решениями; принять решения по лицензии проекта (CM-43) и остаточному Pillow CVE (CM-44); проверить живой стенд/скриншоты RIVU-19 (когда поток завершится).
+2. **RIVU-19:** завершить фазу C — финальные скриншоты в `renders/RIVU-19/after`, живой стенд для владельца, фиксы найденных дефектов (при наличии — отдельным PR в `revitalization` и строкой в матрице/разделе ревью слайсов).
+3. **Независимый аудит Джеммы:** проверить реализацию по исходным отчётам, diff, сценарию обновления legacy-базы (rehearsal в CI + локально на копии) и фактическому UI; замечания аудита разобрать до мержа.
+4. **После одобрения владельцем:** снять draft с PR #5, смержить `revitalization` → `main` (CI зелёный, ожидаемые ревью без открытых findings), проверить публикацию multi-arch образа в GHCR. Перед production-обновлением — backup, проверенный restore, `alembic upgrade head` (или автоматически через entrypoint), проверка `/healthz` и ключевых slug, мониторинг логов.
+5. **После релиза:** отслеживать выход фикса Pillow и обновить lock (`uv pip compile ... --generate-hashes --universal`); при росте лимитов контента добавить общий бюджет шагов Myers/SequenceMatcher; при необходимости multi-worker — внешний rate limiter; удалить неиспользуемый `marked.min.js`; убрать неотслеживаемые SVG в основном клоне владельца.
