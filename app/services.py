@@ -106,6 +106,9 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIRECTORY))
 
 PROFILE_PAGE_SIZE = 24
 
+ACCOUNT_SORT_VALUES = ("updated", "created", "title")
+DEFAULT_ACCOUNT_SORT = "updated"
+
 USERNAME_RE = re.compile(r"^[a-z0-9_]{3,32}$")
 
 PUBLIC_SEARCH_QUERY_MAX_LENGTH = 200
@@ -314,6 +317,11 @@ def _normalize_account_search(value: str | None) -> str:
         return ""
     return " ".join(value.split())[:120]
 
+
+def _normalize_account_sort(value: str | None) -> str:
+    candidate = (value or "").strip().lower()
+    return candidate if candidate in ACCOUNT_SORT_VALUES else DEFAULT_ACCOUNT_SORT
+
 def _normalize_account_date(value: str | date | None) -> date | None:
     if value is None or value == "":
         return None
@@ -462,13 +470,40 @@ def _account_tab_model(tab: str):
     return Paste
 
 
-def _account_tab_select(tab: str, user_id: int, *, columns=None):
+def _account_sort_columns(tab: str, model, sort: str):
+    normalized_sort = _normalize_account_sort(sort)
+    if tab == "bookmarks":
+        if normalized_sort == "created":
+            return (Bookmark.created_at.desc(), Bookmark.updated_at.desc())
+        if normalized_sort == "title":
+            return (func.lower(func.coalesce(Bookmark.title, Bookmark.url)).asc(), Bookmark.created_at.desc())
+        return (Bookmark.updated_at.desc(), Bookmark.created_at.desc())
+    if tab == "notes":
+        if normalized_sort == "created":
+            return (Note.created_at.desc(), Note.updated_at.desc())
+        if normalized_sort == "title":
+            return (func.lower(func.coalesce(Note.title, Note.content)).asc(), Note.created_at.desc())
+        return (Note.updated_at.desc(), Note.created_at.desc())
+    if tab == "shared":
+        if normalized_sort == "created":
+            return (Paste.created_at.desc(), Paste.updated_at.desc())
+        if normalized_sort == "title":
+            return (func.lower(func.coalesce(Paste.title, Paste.slug)).asc(), Paste.created_at.desc())
+        return (PasteCollaborator.joined_at.desc(),)
+    if normalized_sort == "created":
+        return (Paste.created_at.desc(), Paste.updated_at.desc())
+    if normalized_sort == "title":
+        return (func.lower(func.coalesce(Paste.title, Paste.slug)).asc(), Paste.created_at.desc())
+    return (Paste.updated_at.desc(), Paste.created_at.desc())
+
+
+def _account_tab_select(tab: str, user_id: int, *, columns=None, sort: str = DEFAULT_ACCOUNT_SORT):
     if tab == "bookmarks":
         stmt = select(*(columns or [Bookmark])).where(Bookmark.user_id == user_id)
-        return stmt, (Bookmark.updated_at.desc(), Bookmark.created_at.desc()), Bookmark
+        return stmt, _account_sort_columns(tab, Bookmark, sort), Bookmark
     if tab == "notes":
         stmt = select(*(columns or [Note])).where(Note.user_id == user_id)
-        return stmt, (Note.updated_at.desc(), Note.created_at.desc()), Note
+        return stmt, _account_sort_columns(tab, Note, sort), Note
     link_condition = or_(Paste.is_url == true(), Paste.view_mode == "link")
     saved_condition = and_(
         or_(Paste.is_url.is_(None), Paste.is_url == false()),
@@ -480,7 +515,7 @@ def _account_tab_select(tab: str, user_id: int, *, columns=None):
             *active_paste_conditions(),
             link_condition,
         )
-        return stmt, (Paste.updated_at.desc(), Paste.created_at.desc()), Paste
+        return stmt, _account_sort_columns(tab, Paste, sort), Paste
     if tab == "shared":
         stmt = (
             select(*(columns or [Paste]))
@@ -491,13 +526,13 @@ def _account_tab_select(tab: str, user_id: int, *, columns=None):
                 *active_paste_conditions(),
             )
         )
-        return stmt, (PasteCollaborator.joined_at.desc(),), Paste
+        return stmt, _account_sort_columns(tab, Paste, sort), Paste
     stmt = select(*(columns or [Paste])).where(
         Paste.owner_id == user_id,
         *active_paste_conditions(),
         saved_condition,
     )
-    return stmt, (Paste.updated_at.desc(), Paste.created_at.desc()), Paste
+    return stmt, _account_sort_columns(tab, Paste, sort), Paste
 
 
 def _account_search_token_condition(tab: str, token: str):
@@ -590,6 +625,7 @@ def _account_pagination(
     search_query: str | None,
     created: date | None,
     month: date | None,
+    sort: str | None = None,
 ) -> dict[str, object]:
     def page_url(number: int) -> str:
         return _build_account_redirect_url(
@@ -600,6 +636,7 @@ def _account_pagination(
             created=created,
             month=month,
             page=number,
+            sort=sort,
         )
 
     numbers: list[int | None] = []
@@ -720,6 +757,7 @@ def _render_account_page(
     active_created: str | date | None = None,
     active_month: str | date | None = None,
     active_page: int = 1,
+    active_sort: str | None = None,
     deleted: str | None = None,
     updated_tags: str | None = None,
     notice: str | None = None,
@@ -751,6 +789,7 @@ def _render_account_page(
     normalized_search = _normalize_account_search(active_search)
     normalized_created = _normalize_account_date(active_created)
     normalized_month = _normalize_account_month(active_month, fallback=normalized_created)
+    normalized_sort = _normalize_account_sort(active_sort)
 
     tab_counts = {
         tab_key: _count_account_tab(session, tab_key, current_user.id)
@@ -798,6 +837,7 @@ def _render_account_page(
             active_tag=normalized_tag,
             active_date=normalized_created,
             active_month=normalized_month,
+            sort=normalized_sort,
         )
         calendar_rows = _account_lightweight_items(
             session,
@@ -815,6 +855,7 @@ def _render_account_page(
             active_date=normalized_created,
             active_month=normalized_month,
             language=language,
+            sort=normalized_sort,
         )
 
         conditions = []
@@ -845,14 +886,20 @@ def _render_account_page(
             search_query=normalized_search,
             created=normalized_created,
             month=normalized_month,
+            sort=normalized_sort,
         )
 
         if profile_count:
-            items_stmt, order_columns, _ = _account_tab_select(normalized_tab, current_user.id)
+            items_stmt, order_columns, _ = _account_tab_select(
+                normalized_tab,
+                current_user.id,
+                sort=normalized_sort,
+            )
             if normalized_tab in {"saved", "links", "shared"}:
                 items_stmt = items_stmt.options(
                     joinedload(Paste.creator),
                     joinedload(Paste.last_editor),
+                    joinedload(Paste.stickers),
                 )
             if conditions:
                 items_stmt = items_stmt.where(*conditions)
@@ -860,8 +907,9 @@ def _render_account_page(
                 items_stmt.order_by(*order_columns)
                 .limit(PROFILE_PAGE_SIZE)
                 .offset((current_page - 1) * PROFILE_PAGE_SIZE)
-            ).all()
+            ).unique().all()
             if normalized_tab in {"saved", "links", "shared"}:
+                revision_counts = _paste_revision_counts(session, [paste.id for paste in page_rows])
                 profile_items = _profile_items(
                     request,
                     page_rows,
@@ -875,6 +923,8 @@ def _render_account_page(
                     active_created=normalized_created,
                     active_month=normalized_month,
                     page=current_page,
+                    active_sort=normalized_sort,
+                    revision_counts=revision_counts,
                 )
             elif normalized_tab == "bookmarks":
                 bookmark_items = _bookmark_items(
@@ -886,6 +936,7 @@ def _render_account_page(
                     normalized_month,
                     language=language,
                     page=current_page,
+                    active_sort=normalized_sort,
                 )
             else:
                 note_items = _note_items(
@@ -897,6 +948,7 @@ def _render_account_page(
                     normalized_month,
                     language=language,
                     page=current_page,
+                    active_sort=normalized_sort,
                 )
         if not has_active_filters and current_page == 1:
             recent_items = _account_recent_items(request, session, settings, current_user, language)
@@ -957,6 +1009,50 @@ def _render_account_page(
         "notes": tr("account.search_notes"),
         "settings": "",
     }[normalized_tab]
+    sort_options = [
+        ("updated", tr("account.sort_updated")),
+        ("created", tr("account.sort_created")),
+        ("title", tr("account.sort_title")),
+    ]
+    inspector_data: dict[str, dict[str, object]] = {}
+    if normalized_tab == "saved":
+        for item in profile_items:
+            paste = item["paste"]
+            slug = paste.slug
+            inspector_data[slug] = {
+                "title": paste.title or slug,
+                "slug": slug,
+                "kindClass": item["kind_class"],
+                "kindLabel": item["kind_label"],
+                "syntax": item["display_syntax"],
+                "viewMode": item["view_mode_label"],
+                "revisions": item["revision_count"],
+                "views": item["view_count"],
+                "visibility": item["visibility_label"],
+                "updated": item["updated_display"],
+                "created": item["created_display"],
+                "stickers": item["stickers"],
+                "openUrl": item["open_url"],
+                "isExternal": item["is_external_open"],
+                "editUrl": item["edit_url"],
+                "rawUrl": item["raw_url"],
+                "pdfUrl": item["pdf_url"],
+                "changesUrl": item["changes_url"],
+                "tagsValue": (" ".join(f"#{tag}" for tag in item["tags"]) + (" " if item["tags"] else "")),
+                "share": {
+                    "title": paste.title or slug,
+                    "slug": slug,
+                    "sub": f"{slug} · {item['display_syntax']} · {item['visibility_label']}",
+                    "publicUrl": item["public_url"],
+                    "rawUrl": item["raw_url"],
+                    "pdfUrl": item["pdf_url"],
+                    "editUrl": item["share_edit_url"],
+                    "hasRaw": "false" if paste.is_url else "true",
+                    "hasPdf": "true",
+                    "hasEdit": "true",
+                    "encrypted": "true" if paste.is_encrypted else "false",
+                },
+            }
 
     return templates.TemplateResponse(
         request=request,
@@ -971,28 +1067,32 @@ def _render_account_page(
             active_search=normalized_search,
             active_created=_format_account_date(normalized_created),
             active_month=_format_account_month(normalized_month),
+            active_sort=normalized_sort,
+            sort_options=sort_options,
             active_section_label=active_section_label,
             profile_count=profile_count,
+            tab_total=tab_counts.get(normalized_tab, 0),
             profile_items=profile_items,
             bookmark_items=bookmark_items,
             note_items=note_items,
             recent_items=recent_items,
             pagination=pagination,
+            inspector_data=inspector_data,
             owned_count=tab_counts["saved"],
             short_link_count=tab_counts["links"],
             shared_count=tab_counts["shared"],
             bookmark_count=tab_counts["bookmarks"],
             note_count=tab_counts["notes"],
-            saved_tab_url=_account_url(request, "saved", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month),
-            links_tab_url=_account_url(request, "links", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month),
-            shared_tab_url=_account_url(request, "shared", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month),
-            bookmarks_tab_url=_account_url(request, "bookmarks", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month),
-            notes_tab_url=_account_url(request, "notes", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month),
+            saved_tab_url=_account_url(request, "saved", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month, sort=normalized_sort),
+            links_tab_url=_account_url(request, "links", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month, sort=normalized_sort),
+            shared_tab_url=_account_url(request, "shared", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month, sort=normalized_sort),
+            bookmarks_tab_url=_account_url(request, "bookmarks", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month, sort=normalized_sort),
+            notes_tab_url=_account_url(request, "notes", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month, sort=normalized_sort),
             settings_tab_url=_account_url(request, "settings"),
-            clear_tag_url=_account_url(request, normalized_tab, search_query=normalized_search, created=normalized_created, month=normalized_month),
-            clear_search_url=_account_url(request, normalized_tab, normalized_tag, created=normalized_created, month=normalized_month),
-            clear_date_url=_account_url(request, normalized_tab, normalized_tag, search_query=normalized_search, month=normalized_month),
-            clear_all_filters_url=_account_url(request, normalized_tab, month=normalized_month),
+            clear_tag_url=_account_url(request, normalized_tab, search_query=normalized_search, created=normalized_created, month=normalized_month, sort=normalized_sort),
+            clear_search_url=_account_url(request, normalized_tab, normalized_tag, created=normalized_created, month=normalized_month, sort=normalized_sort),
+            clear_date_url=_account_url(request, normalized_tab, normalized_tag, search_query=normalized_search, month=normalized_month, sort=normalized_sort),
+            clear_all_filters_url=_account_url(request, normalized_tab, month=normalized_month, sort=normalized_sort),
             account_message=_account_message(
                 language,
                 deleted,
@@ -1019,7 +1119,7 @@ def _render_account_page(
                 else "/account/bookmarks"
             ),
             bookmark_form_mode="edit" if bookmark_form_values["id"] else "create",
-            bookmark_cancel_url=_account_url(request, "bookmarks", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month),
+            bookmark_cancel_url=_account_url(request, "bookmarks", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month, sort=normalized_sort),
             bookmark_error=bookmark_error,
             note_form_values=note_form_values,
             note_form_action=(
@@ -1028,7 +1128,7 @@ def _render_account_page(
                 else "/account/notes"
             ),
             note_form_mode="edit" if note_form_values["id"] else "create",
-            note_cancel_url=_account_url(request, "notes", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month),
+            note_cancel_url=_account_url(request, "notes", normalized_tag, search_query=normalized_search, created=normalized_created, month=normalized_month, sort=normalized_sort),
             note_dialog_open=note_error is not None or bool(note_form_values["id"]),
             note_error=note_error,
             settings_form_values=settings_form_values,
@@ -1103,6 +1203,7 @@ def _build_account_redirect_url(
     created: str | date | None = None,
     month: str | date | None = None,
     page: int | None = None,
+    sort: str | None = None,
     bookmark_edit: int | None = None,
     note_edit: int | None = None,
     deleted: str | None = None,
@@ -1124,6 +1225,9 @@ def _build_account_redirect_url(
     normalized_month = _normalize_account_month(month, fallback=normalized_created)
     if month is not None:
         params.append(("month", normalized_month.strftime("%Y-%m")))
+    normalized_sort = _normalize_account_sort(sort)
+    if normalized_sort != DEFAULT_ACCOUNT_SORT:
+        params.append(("sort", normalized_sort))
     if page is not None and page > 1:
         params.append(("page", str(page)))
     if notice in ACCOUNT_NOTICE_KEYS:
@@ -1157,6 +1261,7 @@ def _account_tag_links(
     search_query: str | None,
     created: date | None,
     month: date | None,
+    sort: str | None = None,
 ) -> list[dict[str, object]]:
     return [
         {
@@ -1169,10 +1274,93 @@ def _account_tag_links(
                 search_query=search_query,
                 created=created,
                 month=month,
+                sort=sort,
             ),
         }
         for tag in tags
     ]
+
+
+def _paste_revision_counts(session: Session, paste_ids: list[int]) -> dict[int, int]:
+    if not paste_ids:
+        return {}
+    rows = session.execute(
+        select(PasteRevision.paste_id, func.count(PasteRevision.id))
+        .where(PasteRevision.paste_id.in_(paste_ids))
+        .group_by(PasteRevision.paste_id)
+    ).all()
+    return {int(paste_id): int(count) for paste_id, count in rows}
+
+
+_KIND_SYNTAX_LABELS = {
+    "python": "Python",
+    "javascript": "JavaScript",
+    "typescript": "TypeScript",
+    "json": "JSON",
+    "yaml": "YAML",
+    "bash": "Bash",
+    "shell": "Shell",
+    "html": "HTML",
+    "css": "CSS",
+    "sql": "SQL",
+    "markdown": "Markdown",
+    "text": "Text",
+}
+
+_KIND_SYNTAX_SHORT = {
+    "python": "PY",
+    "javascript": "JS",
+    "typescript": "TS",
+    "json": "JSON",
+    "yaml": "YML",
+    "bash": "SH",
+    "shell": "SH",
+    "html": "HTML",
+    "css": "CSS",
+    "sql": "SQL",
+    "markdown": "MD",
+    "text": "TXT",
+}
+
+
+def _profile_kind_class(paste: Paste, resolved_syntax: str) -> str:
+    if paste.is_url or paste.view_mode == "link":
+        return "link"
+    if paste.view_mode == "markdown":
+        return "md"
+    if resolved_syntax == "python":
+        return "py"
+    return "neutral"
+
+
+def _profile_kind_label(paste: Paste, resolved_syntax: str, language: str = "en") -> str:
+    if paste.is_url or paste.view_mode == "link":
+        return translate(language, "mode.link_short")
+    if paste.view_mode == "markdown":
+        return "Markdown"
+    if resolved_syntax in _KIND_SYNTAX_LABELS:
+        return _KIND_SYNTAX_LABELS[resolved_syntax]
+    return resolved_syntax.upper() if len(resolved_syntax) <= 4 else resolved_syntax.capitalize()
+
+
+def _profile_kind_short(paste: Paste, resolved_syntax: str) -> str:
+    if paste.is_url or paste.view_mode == "link":
+        return "LNK"
+    if paste.view_mode == "markdown":
+        return "MD"
+    if resolved_syntax in _KIND_SYNTAX_SHORT:
+        return _KIND_SYNTAX_SHORT[resolved_syntax]
+    return resolved_syntax[:4].upper()
+
+
+def _display_timestamp(value: datetime | None, language: str) -> str:
+    if value is None:
+        return translate(language, "common.just_now")
+    return value.strftime("%Y-%m-%d %H:%M")
+
+
+def _display_date(value: datetime | None) -> str:
+    return value.strftime("%Y-%m-%d") if value else ""
 
 
 def _profile_items(
@@ -1189,14 +1377,22 @@ def _profile_items(
     active_created: date | None = None,
     active_month: date | None = None,
     page: int | None = None,
+    active_sort: str = DEFAULT_ACCOUNT_SORT,
+    revision_counts: dict[int, int] | None = None,
 ) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
     for paste in pastes:
         resolved_syntax = _profile_resolved_syntax(paste)
         edit_path = request.url_for("edit_paste_form", slug=paste.slug).path
+        view_path = request.url_for("view_paste", slug=paste.slug).path
+        raw_path = request.url_for("raw_paste", slug=paste.slug).path
+        pdf_path = request.url_for("export_pdf", slug=paste.slug).path
         share_edit_url = _public_url(request, settings, edit_path)
         share_edit_url = f"{share_edit_url}?{urlencode({'key': paste.edit_key})}"
         tags = _paste_tags(paste)
+        preview_url = _profile_preview_url(paste)
+        visibility_value = paste_visibility(paste)
+        stickers = [sticker.text for sticker in (paste.stickers or [])]
         items.append(
             {
                 "paste": paste,
@@ -1209,21 +1405,45 @@ def _profile_items(
                     search_query=active_search,
                     created=active_created,
                     month=active_month,
+                    sort=active_sort,
                 ),
                 "created_at": paste.created_at,
+                "updated_at": paste.updated_at,
                 "created_date": _item_created_date(paste.created_at),
-                "public_url": _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
-                "raw_url": _public_url(request, settings, request.url_for("raw_paste", slug=paste.slug).path),
+                "date_value": _display_date(paste.created_at),
+                "created_display": _display_timestamp(paste.created_at, language),
+                "updated_display": _display_timestamp(paste.updated_at, language),
+                "public_url": _public_url(request, settings, view_path),
+                "raw_url": _public_url(request, settings, raw_path),
+                "pdf_url": _public_url(request, settings, pdf_path),
+                "view_url": view_path,
+                "open_url": preview_url or view_path,
+                "is_external_open": bool(preview_url),
                 "edit_url": edit_path,
                 "share_edit_url": share_edit_url,
                 "changes_url": request.url_for("revisions_page", slug=paste.slug).path,
                 "preview_kind": _profile_preview_kind(paste, resolved_syntax),
                 "preview_text": _profile_preview_text(paste, language),
-                "preview_url": _profile_preview_url(paste),
+                "preview_url": preview_url,
                 "preview_html": _profile_preview_html(paste, resolved_syntax),
                 "preview_label": _profile_preview_label(paste, resolved_syntax, language),
                 "display_syntax": _profile_syntax_label(paste, resolved_syntax, language),
+                "kind_class": _profile_kind_class(paste, resolved_syntax),
+                "kind_label": _profile_kind_label(paste, resolved_syntax, language),
+                "kind_short": _profile_kind_short(paste, resolved_syntax),
                 "view_mode_label": _viewer_mode_label(paste.view_mode, language),
+                "visibility_value": visibility_value,
+                "visibility_label": translate(language, f"visibility.{visibility_value}_short"),
+                "revision_count": (revision_counts or {}).get(paste.id, 0),
+                "view_count": paste.view_count,
+                "stickers": stickers,
+                "search_text": _search_blob(
+                    paste.title,
+                    paste.slug,
+                    " ".join(tags),
+                    paste.creator.username if paste.creator else "",
+                    paste.last_editor.username if paste.last_editor else "",
+                ),
                 "creator_label": _profile_user_label(paste.creator, language),
                 "last_editor_label": _profile_user_label(paste.last_editor, language),
                 "is_shared": shared,
@@ -1244,6 +1464,7 @@ def _bookmark_items(
     *,
     language: str = "en",
     page: int | None = None,
+    active_sort: str = DEFAULT_ACCOUNT_SORT,
 ) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
     for bookmark in bookmarks:
@@ -1261,14 +1482,23 @@ def _bookmark_items(
                     search_query=active_search,
                     created=active_created,
                     month=active_month,
+                    sort=active_sort,
                 ),
                 "created_at": bookmark.created_at,
+                "updated_at": bookmark.updated_at,
                 "created_date": _item_created_date(bookmark.created_at),
+                "date_value": _display_date(bookmark.created_at),
+                "created_display": _display_timestamp(bookmark.created_at, language),
+                "updated_display": _display_timestamp(bookmark.updated_at, language),
                 "display_title": _bookmark_display_title(bookmark),
                 "display_url": _truncate_text(bookmark.url, 88),
                 "safe_url": normalize_external_url(bookmark.url),
                 "host": host,
                 "preview_text": _bookmark_preview_text(bookmark),
+                "kind_class": "link",
+                "kind_label": translate(language, "account.bookmark"),
+                "kind_short": "LNK",
+                "search_text": _search_blob(bookmark.title, bookmark.url, bookmark.description, " ".join(tags)),
                 "edit_url": _build_account_redirect_url(
                     request,
                     "bookmarks",
@@ -1277,6 +1507,7 @@ def _bookmark_items(
                     created=active_created,
                     month=active_month,
                     page=page,
+                    sort=active_sort,
                     bookmark_edit=bookmark.id,
                 ),
             }
@@ -1293,10 +1524,22 @@ def _note_items(
     *,
     language: str = "en",
     page: int | None = None,
+    active_sort: str = DEFAULT_ACCOUNT_SORT,
 ) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
     for note in notes:
         tags = _note_tags(note)
+        edit_url = _build_account_redirect_url(
+            request,
+            "notes",
+            tag=active_tag,
+            search_query=active_search,
+            created=active_created,
+            month=active_month,
+            page=page,
+            sort=active_sort,
+            note_edit=note.id,
+        )
         items.append(
             {
                 "note": note,
@@ -1309,25 +1552,26 @@ def _note_items(
                     search_query=active_search,
                     created=active_created,
                     month=active_month,
+                    sort=active_sort,
                 ),
                 "created_at": note.created_at,
+                "updated_at": note.updated_at,
                 "created_date": _item_created_date(note.created_at),
+                "date_value": _display_date(note.created_at),
+                "created_display": _display_timestamp(note.created_at, language),
+                "updated_display": _display_timestamp(note.updated_at, language),
                 "display_title": _note_display_title(note, language),
                 "preview_text": _excerpt_text(note.content, language=language),
                 "preview_html": _note_preview_html(note.content, language=language),
                 "content_html": _note_content_html(note.content, language=language),
                 "line_count": max(1, note.content.count("\n") + 1),
                 "char_count": len(note.content),
-                "edit_url": _build_account_redirect_url(
-                    request,
-                    "notes",
-                    tag=active_tag,
-                    search_query=active_search,
-                    created=active_created,
-                    month=active_month,
-                    page=page,
-                    note_edit=note.id,
-                ),
+                "kind_class": "md",
+                "kind_label": translate(language, "account.note"),
+                "kind_short": "NOTE",
+                "search_text": _search_blob(note.title, note.content, " ".join(tags)),
+                "edit_url": edit_url,
+                "open_url": edit_url,
             }
         )
     return items
@@ -1547,6 +1791,7 @@ def _account_url(
     created: str | date | None = None,
     month: str | date | None = None,
     page: int | None = None,
+    sort: str | None = None,
 ) -> str:
     return _build_account_redirect_url(
         request,
@@ -1556,6 +1801,7 @@ def _account_url(
         created=created,
         month=month,
         page=page,
+        sort=sort,
     )
 
 def _account_message(
@@ -1634,6 +1880,7 @@ def _account_tag_summary(
     active_tag: str | None,
     active_date: date | None,
     active_month: date,
+    sort: str | None = None,
 ) -> list[dict[str, object]]:
     counts: Counter[str] = Counter()
     for item in items:
@@ -1651,6 +1898,7 @@ def _account_tag_summary(
                 search_query=search_query,
                 created=active_date,
                 month=active_month,
+                sort=sort,
             ),
             "is_active": active_tag == tag,
         }
@@ -1667,6 +1915,7 @@ def _account_calendar_context(
     active_date: date | None,
     active_month: date,
     language: str,
+    sort: str | None = None,
 ) -> dict[str, object]:
     month_calendar = calendar.Calendar(firstweekday=0)
     item_counts: Counter[date] = Counter()
@@ -1696,6 +1945,7 @@ def _account_calendar_context(
                         search_query=search_query,
                         created=day if in_current_month else None,
                         month=day if in_current_month else day.replace(day=1),
+                        sort=sort,
                     ),
                 }
             )
@@ -1713,6 +1963,7 @@ def _account_calendar_context(
             tag=active_tag,
             search_query=search_query,
             month=previous_month,
+            sort=sort,
         ),
         "next_url": _build_account_redirect_url(
             request,
@@ -1720,6 +1971,7 @@ def _account_calendar_context(
             tag=active_tag,
             search_query=search_query,
             month=next_month,
+            sort=sort,
         ),
     }
 

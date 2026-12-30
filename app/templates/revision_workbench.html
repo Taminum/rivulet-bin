@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+{% from "_icons.html" import icon_share %}
+
+{% block body_class %}screen-workbench{% endblock %}
+{% block app_class %}is-fixed{% endblock %}
+{% block main_class %}{% endblock %}
+
+{% block topbar_crumb %}{{ paste.slug }} <span class="crumb-sep">/</span> <b>{% block revision_crumb %}{{ t("revisions.history_title") }}{% endblock %}</b>{% endblock %}
+
+{% block topbar_actions %}
+<a class="btn sm desk" href="{{ current_view_url }}">{{ t("revisions.open_sheet") }}</a>
+<a class="btn sm desk" href="{{ current_edit_url }}">{{ t("common.edit") }}</a>
+<button type="button" class="btn sm primary keep" data-share-open data-share-title="{{ share_title }}" data-share-slug="{{ paste.slug }}" data-share-public-url="{{ share_public_url }}" data-share-raw-url="{{ share_raw_url }}" data-share-pdf-url="{{ share_pdf_url }}" data-share-edit-url="{{ share_edit_url }}" data-share-has-raw="{{ 'true' if share_has_raw else 'false' }}" data-share-has-pdf="{{ 'true' if share_has_pdf else 'false' }}" data-share-has-edit="{{ 'true' if share_has_edit else 'false' }}" data-share-encrypted="{{ 'true' if share_encrypted else 'false' }}" data-share-sub="{{ share_sub }}">{{ icon_share() }}<span class="btn-label">{{ t("common.share") }}</span></button>
+{% endblock %}
+
+{% block content %}
+<div class="rev-shell">
+    <div class="view-head">
+        <div class="view-head-main">
+            <h1>{% block revision_heading %}{{ t("revisions.history_title") }}: {{ paste.title or paste.slug }}{% endblock %}</h1>
+            <div class="vmeta">
+                <span class="chip mono">{{ display_syntax }}</span>
+                <span>{{ t("revisions.revision_count", count=revision_count) }}</span>
+                {% block revision_meta %}{% if has_workbench %}<span class="sep" aria-hidden="true">·</span><span>{{ base_head.label }} → {{ target_head.label }}</span>{% endif %}{% endblock %}
+                <span class="sep" aria-hidden="true">·</span>
+                <span>{{ t("common.created_by", user=creator_label) }}</span>
+                <span class="sep" aria-hidden="true">·</span>
+                <span>{{ t("common.updated_at", date=(paste.updated_at.strftime('%Y-%m-%d %H:%M') if paste.updated_at else t('common.just_now'))) }}</span>
+                <span class="state"><i class="dot"></i>{{ visibility_label }}</span>
+                {% for tag in tags %}<span class="tag">#{{ tag }}</span>{% endfor %}
+            </div>
+        </div>
+        <a class="btn sm ghost" href="{{ current_view_url }}">{{ t("revisions.open_sheet") }}</a>
+    </div>
+
+    {% if has_workbench %}
+    <div class="rev-layout">
+        <aside class="rev-side" aria-label="{{ t('revisions.revisions_title') }}">
+            <div class="rev-card">
+                <div class="rev-card-head">
+                    <strong>{{ t("revisions.revisions_title") }}</strong>
+                    <span>{{ revision_count }}</span>
+                </div>
+                <div class="rev-items" role="listbox" aria-label="{{ t('revisions.base_label') }}">
+                    {% for item in revision_entries %}
+                    <div class="rev-item{% if item.is_selected %} is-sel{% endif %}" data-rev-url="{{ item.compare_url }}" role="option" tabindex="0" aria-selected="{{ 'true' if item.is_selected else 'false' }}">
+                        <span class="rad" aria-hidden="true"></span>
+                        <div>
+                            <div class="rv"><strong>{% if item.is_latest %}{{ t("common.current") }} · v{{ item.number }}{% else %}v{{ item.number }}{% endif %}</strong><span>{{ item.created_display }}</span></div>
+                            <div class="rm"><em>{{ item.event_label }}</em> · {{ item.editor_label }} · {{ item.view_mode_label }}</div>
+                            <a class="rl" href="{{ item.snapshot_url }}">{{ t("revisions.open_snapshot") }}</a>
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="rev-note">{{ t("revisions.readonly_note") }}</div>
+        </aside>
+
+        <div class="rev-main">
+            <div class="rev-bar">
+                <div class="rev-select">
+                    <span>{{ t("revisions.base_label") }}:</span>
+                    <span class="chip on"><b>v{{ base_number }}</b></span>
+                    <span class="arr" aria-hidden="true">→</span>
+                    <span>{{ t("revisions.compare_with") }}:</span>
+                    <label class="rev-select-wrap">
+                        <span class="sr-only">{{ t("revisions.compare_target_label") }}</span>
+                        <select class="rev-target-select" data-rev-target-select aria-label="{{ t('revisions.compare_target_label') }}">
+                            {% for option in target_options %}
+                            <option value="{{ option.value }}" data-url="{{ option.url }}" {% if option.is_selected %}selected{% endif %}>{{ option.label }}</option>
+                            {% endfor %}
+                        </select>
+                    </label>
+                </div>
+                <div class="rev-stats">
+                    <span class="stat-add">{{ t("revisions.stat_added", count=diff_stats.added) }}</span>
+                    <span class="stat-del">{{ t("revisions.stat_removed", count=diff_stats.removed) }}</span>
+                    <span class="stat-mod">{{ t("revisions.stat_modified", count=diff_stats.modified) }}</span>
+                    <div class="seg-toggle" role="group" aria-label="{{ t('revisions.diff_mode_label') }}">
+                        <button class="is-on" type="button" data-diff-toggle="split" aria-pressed="true">{{ t("revisions.mode_split") }}</button>
+                        <button type="button" data-diff-toggle="inline" aria-pressed="false">{{ t("revisions.mode_inline") }}</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="diff-card{% if not diff_has_changes %} is-empty{% endif %}" data-rev-diff data-diff-payload="{{ diff_payload_b64 }}" data-diff-base-label="{{ base_head.label }}" data-diff-target-label="{{ target_head.label }}">
+                <div class="diff-heads">
+                    <div><b>{{ base_head.label }}</b><span class="mono">{{ base_head.date }}</span><span class="mono">{{ base_head.author }}</span></div>
+                    <div><b>{{ target_head.label }}</b><span class="mono">{{ target_head.date }}</span><span class="mono">{{ target_head.author }}</span></div>
+                </div>
+                <div class="diff-scroll">
+                    {% if diff_has_changes %}
+                    <div class="diff-split" data-diff-split></div>
+                    <div class="diff-inline" data-diff-inline></div>
+                    {% else %}
+                    <div class="empty-state is-on" data-diff-empty>
+                        <strong>{{ t("revisions.no_changes") }}</strong>
+                        <span>{{ t("revisions.no_changes_hint") }}</span>
+                    </div>
+                    {% endif %}
+                    <noscript><p class="diff-noscript">{{ t("revisions.diff_source_note") }}</p></noscript>
+                </div>
+                <div class="diff-foot"><span>{{ t("revisions.diff_source_note") }}</span><span class="desk-only">{{ t("revisions.diff_markdown_note") }}</span></div>
+            </div>
+
+            {% if preview_panels %}
+            <div class="rev-previews">
+                {% for panel in preview_panels %}
+                <details class="rev-preview" data-rev-preview="{{ panel.role }}">
+                    <summary>{{ t("revisions.preview_title") }} · {{ panel.label }} <span class="mono">{{ panel.meta }}</span></summary>
+                    <article class="prose markdown-body">{{ panel.rendered_markdown }}</article>
+                </details>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    {% else %}
+    <div class="rev-empty">
+        <p class="history-empty">{{ t("revisions.no_revisions") }}</p>
+        <a class="btn sm soft" href="{{ current_view_url }}">{{ t("revisions.open_sheet") }}</a>
+    </div>
+    {% endif %}
+</div>
+{% include "_share_dialog.html" %}
+{% endblock %}
+
+{% block statusbar_left %}
+<b>{{ display_syntax }}</b>
+<span>{{ t("common.lines_count", count=paste_line_count) }}</span>
+<span>{{ t("revisions.revision_count", count=revision_count) }}</span>
+{% endblock %}
+
+{% block statusbar_center %}
+{% if has_workbench %}
+<span class="ok">✓ {{ t("revisions.status_diff_ready") }}</span>
+<span>{{ compare_summary }}</span>
+{% else %}
+<span>{{ t("revisions.no_revisions") }}</span>
+{% endif %}
+{% endblock %}
+
+{% block statusbar_right %}
+<span>{{ t("revisions.status_readonly") }}</span>
+{% endblock %}

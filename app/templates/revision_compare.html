@@ -1,87 +1,14 @@
-{% extends "base.html" %}
+{% extends "revision_workbench.html" %}
 
-{% block content %}
-<section class="page-titlebar">
-    <div>
-        <p class="eyebrow">{{ t("revisions.compare_eyebrow", number=revision.revision_number) }}</p>
-        <h1>{{ paste.title or paste.slug }}</h1>
-        <p class="meta-line">
-            <span>{{ t("revisions.current_vs", number=revision.revision_number) }}</span>
-            <span>{{ revision_event_label }}</span>
-            <span>{{ revision_editor_label }}</span>
-            <span>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') if revision.created_at else t("common.just_now") }}</span>
-        </p>
-    </div>
-    <div class="view-actions">
-        <a class="button secondary" href="{{ revisions_url }}">{{ t("revisions.all_changes") }}</a>
-        <a class="button secondary" href="{{ snapshot_url }}">{{ t("revisions.open_snapshot") }}</a>
-        <a class="button secondary" href="{{ current_view_url }}">{{ t("common.current") }}</a>
-        <a class="button secondary" href="{{ current_edit_url }}">{{ t("revisions.edit_current") }}</a>
-    </div>
-</section>
+{% block revision_crumb %}{{ t("revisions.compare_title") }}{% endblock %}
 
-<section class="compare-shell">
-    <article class="surface compare-panel">
-        <header class="compare-panel-header">
-            <p class="eyebrow">{{ t("common.current") }}</p>
-            <div class="compare-panel-title">
-                <strong>{{ paste.title or paste.slug }}</strong>
-                <span>{{ current_panel.display_syntax }}</span>
-            </div>
-            <p class="compare-panel-meta">
-                <span>{{ current_panel.view_mode_label }}</span>
-                <span>{{ t("common.lines_count", count=current_panel.line_count) }}</span>
-                <span>{{ t("common.chars_count", count=current_panel.content_length) }}</span>
-                <span>{{ t("common.last_edited_by", user=current_last_editor_label) }}</span>
-                <span>{{ paste.updated_at.strftime('%Y-%m-%d %H:%M') if paste.updated_at else t("common.just_now") }}</span>
-            </p>
-        </header>
-        <div class="compare-panel-body">
-            {% if current_panel.rendered_markdown %}
-            <article class="prose markdown-body">{{ current_panel.rendered_markdown }}</article>
-            {% else %}
-            <div class="code-view" data-view-syntax="{{ current_panel.resolved_view_syntax }}">
-                {% for line in current_panel.lines %}
-                <div class="code-line" id="current-L{{ line.number }}">
-                    <a class="line-no" href="#current-L{{ line.number }}">{{ line.number }}</a>
-                    <code class="line-code">{{ line.html }}</code>
-                </div>
-                {% endfor %}
-            </div>
-            {% endif %}
-        </div>
-    </article>
+{% block revision_heading %}{{ paste.title or paste.slug }}{% endblock %}
 
-    <article class="surface compare-panel">
-        <header class="compare-panel-header">
-            <p class="eyebrow">{{ t("revisions.snapshot_eyebrow", number=revision.revision_number) }}</p>
-            <div class="compare-panel-title">
-                <strong>{{ revision.title or paste.slug }}</strong>
-                <span>{{ revision_panel.display_syntax }}</span>
-            </div>
-            <p class="compare-panel-meta">
-                <span>{{ revision_panel.view_mode_label }}</span>
-                <span>{{ t("common.lines_count", count=revision_panel.line_count) }}</span>
-                <span>{{ t("common.chars_count", count=revision_panel.content_length) }}</span>
-                <span>{{ revision_event_label }}</span>
-                <span>{{ revision_editor_label }}</span>
-                <span>{{ revision.created_at.strftime('%Y-%m-%d %H:%M') if revision.created_at else t("common.just_now") }}</span>
-            </p>
-        </header>
-        <div class="compare-panel-body">
-            {% if revision_panel.rendered_markdown %}
-            <article class="prose markdown-body">{{ revision_panel.rendered_markdown }}</article>
-            {% else %}
-            <div class="code-view" data-view-syntax="{{ revision_panel.resolved_view_syntax }}">
-                {% for line in revision_panel.lines %}
-                <div class="code-line" id="revision-L{{ line.number }}">
-                    <a class="line-no" href="#revision-L{{ line.number }}">{{ line.number }}</a>
-                    <code class="line-code">{{ line.html }}</code>
-                </div>
-                {% endfor %}
-            </div>
-            {% endif %}
-        </div>
-    </article>
-</section>
+{% block revision_meta %}
+<span class="sep" aria-hidden="true">·</span>
+<span>{{ compare_summary }}</span>
+<span class="sep" aria-hidden="true">·</span>
+<span>{{ base_head.label }}</span>
+<span class="sep" aria-hidden="true">·</span>
+<span>{{ target_head.label }}</span>
 {% endblock %}
