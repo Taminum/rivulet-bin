@@ -2761,7 +2761,8 @@ a.line-no:hover {
     display: none;
 }
 
-.edit-split:has(> .pane-prev[hidden]) {
+.edit-split:has(> .pane-prev[hidden]),
+.edit-split.edit-split-single {
     grid-template-columns: 1fr;
 }
 

@@ -165,6 +165,12 @@ def test_critical_browser_smoke(live_server):
             assert_no_browser_errors(page, "home loaded")
             screenshot(page, "01-home.png")
 
+            # B.2 keeps the publication panel collapsed on desktop by default.
+            configure = page.locator(".editor-quickbar [data-panel-toggle]")
+            if configure.is_visible():
+                configure.click()
+                expect(page.locator(".dispatch-body")).to_be_visible()
+
             page.fill('input[name="title"]', "Browser smoke paste")
             page.select_option('select[name="mode"]', "markdown")
             page.select_option('select[name="syntax"]', "markdown")
@@ -187,7 +193,7 @@ def test_critical_browser_smoke(live_server):
                 }""",
                 publish_content,
             )
-            page.click('button[type="submit"][form="paste-form"]')
+            page.click('button[type="submit"][form="paste-form"]:visible')
             page.wait_for_url(re.compile(r"/success/"))
             parsed = urlparse(page.url)
             slug = parsed.path.rstrip("/").split("/")[-1]

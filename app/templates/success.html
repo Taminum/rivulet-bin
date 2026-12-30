@@ -14,7 +14,7 @@
             {% if is_owned_by_current_user %} {{ t("success.attached_profile") }}{% endif %}
         </p>
         <div class="vmeta success-meta">
-            <span class="chip mono">{{ paste.syntax | upper }}</span>
+            <span class="chip mono">{{ view_mode_label }}</span>
             <span class="state" data-visibility="{{ visibility_value }}"><i class="dot"></i>{{ t("visibility." ~ visibility_value) }}</span>
             {% if expiry_text %}<span class="state">{{ expiry_text }}</span>{% endif %}
             {% for tag in tags %}<span class="tag">#{{ tag }}</span>{% endfor %}

@@ -570,6 +570,7 @@ def success_page(
             edit_url=edit_url,
             changes_url=changes_url,
             visibility_value=paste_visibility(paste),
+            view_mode_label=_viewer_mode_label(paste.view_mode, current_language),
             show_edit=has_edit_access(paste, current_user, key),
             updated=bool(updated),
             is_owned_by_current_user=_is_owned_by_user(paste, current_user),
@@ -640,18 +641,18 @@ def edit_paste_form(
     )
     link_key = _private_link_key(paste, current_user, key)
     public_url = _append_key(
-        _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
+        build_public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
         link_key,
     )
     raw_url = _append_key(
-        _public_url(request, settings, request.url_for("raw_paste", slug=paste.slug).path),
+        build_public_url(request, settings, request.url_for("raw_paste", slug=paste.slug).path),
         link_key,
     )
     pdf_url = _append_key(
-        _public_url(request, settings, request.url_for("export_pdf", slug=paste.slug).path),
+        build_public_url(request, settings, request.url_for("export_pdf", slug=paste.slug).path),
         link_key,
     )
-    share_edit_url = _public_url(
+    share_edit_url = build_public_url(
         request, settings, request.url_for("edit_paste_form", slug=paste.slug).path
     )
     share_edit_url = f"{share_edit_url}?{urlencode({'key': paste.edit_key})}"
@@ -1379,12 +1380,12 @@ def view_paste(
         else None
     )
     public_url = _append_key(
-        _public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
+        build_public_url(request, settings, request.url_for("view_paste", slug=paste.slug).path),
         link_key,
     )
-    share_raw_url = _public_url(request, settings, raw_url)
-    share_pdf_url = _public_url(request, settings, pdf_url)
-    share_edit_url = _public_url(
+    share_raw_url = build_public_url(request, settings, raw_url)
+    share_pdf_url = build_public_url(request, settings, pdf_url)
+    share_edit_url = build_public_url(
         request, settings, request.url_for("edit_paste_form", slug=paste.slug).path
     )
     if can_edit:

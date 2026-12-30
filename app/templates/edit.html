@@ -119,7 +119,7 @@
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="key" value="{{ key }}">
         {% if paste.is_encrypted %}<input type="hidden" name="encrypted" value="true">{% endif %}
-        <div class="editor-split edit-split">
+        <div class="editor-split edit-split{% if paste.is_encrypted %} edit-split-single{% endif %}">
             <section class="pane-src">
                 <div class="subhead">
                     <span><b>{{ t("editor.source_title") }}</b> · <span data-status-syntax-inline>{{ mode_chip }}</span></span>
@@ -131,7 +131,7 @@
                             {% endfor %}
                         </select>
                     </label>
-                    <span class="hint">{{ t("editor.split_hint") }}</span>
+                    {% if not paste.is_encrypted %}<span class="hint">{{ t("editor.split_hint") }}</span>{% endif %}
                 </div>
                 <div class="src-scroll">
                     <label

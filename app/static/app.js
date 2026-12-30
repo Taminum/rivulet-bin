@@ -1699,6 +1699,17 @@ for (const form of document.querySelectorAll("[data-markdown-form]")) {
   for (const button of previewButtons) {
     button.addEventListener("click", () => {
       if (button.disabled) return;
+      const mobile = typeof window.matchMedia === "function"
+        && window.matchMedia("(max-width: 760px)").matches;
+      if (!mobile && previewPanel.classList.contains("pane-prev") && !previewPanel.hidden) {
+        for (const other of previewButtons) {
+          other.classList.add("is-active");
+          other.setAttribute("aria-pressed", "true");
+        }
+        schedulePreview(0);
+        refreshEditorLayout();
+        return;
+      }
       const isHidden = previewPanel.hidden;
       previewPanel.hidden = !isHidden;
       for (const other of previewButtons) {
