@@ -2841,7 +2841,7 @@ const encryptedEditForm = document.querySelector('form[data-encrypted="true"]');
 if (encryptedEditForm) {
   const textarea = encryptedEditForm.querySelector(".editor-source");
   const statusNode = document.querySelector("[data-encrypted-edit-status]");
-  const saveButton = document.querySelector("[data-encrypted-save]");
+  const saveButtons = [...document.querySelectorAll("[data-encrypted-save]")];
   const slug = encryptedEditForm.dataset.pasteSlug || "";
   const decryptingText = statusNode?.dataset.decryptingText || ENCRYPTION_UI_MESSAGES.decrypting || "Decrypting...";
   const missingKeyText = statusNode?.dataset.missingKeyText || ENCRYPTION_UI_MESSAGES.missingKeyEdit || "Missing #key= fragment - open the edit link that contains the encryption key to edit this paste.";
@@ -2866,8 +2866,8 @@ if (encryptedEditForm) {
     if (textarea) {
       textarea.readOnly = locked;
     }
-    if (saveButton) {
-      saveButton.disabled = locked;
+    for (const button of saveButtons) {
+      button.disabled = locked;
     }
   };
 

@@ -19,7 +19,7 @@
     <link rel="stylesheet" href="/static/styles.css?v={{ asset_version }}">
 </head>
 <body class="app-body {% block body_class %}{% endblock %}">
-    {% from "_icons.html" import owl_mark, icon_theme, icon_search, icon_logout %}
+    {% from "_icons.html" import owl_mark, icon_theme, icon_search, icon_logout, icon_sliders %}
     <div class="app {% block app_class %}{% endblock %}">
         <header class="topbar">
             <a class="brand" href="/" aria-label="{{ site_name }}">
@@ -41,6 +41,7 @@
             <div class="topbar-user">
                 {% if current_user %}
                 <a class="user" href="/account">@{{ current_user.username }}</a>
+                <a class="icon-btn bordered settings-link" href="/account?tab=settings" aria-label="{{ t('common.settings') }}" title="{{ t('common.settings') }}">{{ icon_sliders() }}</a>
                 <form method="post" action="/logout" class="topbar-logout-form">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                     <button type="submit" class="icon-btn topbar-logout-button" aria-label="{{ t('site.logout') }}" title="{{ t('site.logout') }}">{{ icon_logout() }}</button>
@@ -83,6 +84,7 @@
                 <a class="palette-item" href="/about" data-command-item data-command-label="{{ t('site.about') }}"><span>{{ t("site.about") }}</span></a>
                 {% if current_user %}
                 <a class="palette-item" href="/account" data-command-item data-command-label="{{ t('site.profile') }}"><span>{{ t("site.profile") }}</span></a>
+                <a class="palette-item" href="/account?tab=settings" data-command-item data-command-label="{{ t('common.settings') }}"><span>{{ t("common.settings") }}</span></a>
                 {% else %}
                 <a class="palette-item" href="/login" data-command-item data-command-label="{{ t('site.login') }}"><span>{{ t("site.login") }}</span></a>
                 <a class="palette-item" href="/register" data-command-item data-command-label="{{ t('site.register') }}"><span>{{ t("site.register") }}</span></a>

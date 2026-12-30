@@ -72,14 +72,6 @@
             {% endfor %}
         </select>
     </label>
-    <label class="prop">
-        <span>{{ t("home.field_expires") }}</span>
-        <select form="edit-form" name="expires">
-            {% for value, label in expire_options %}
-            <option value="{{ value }}" {% if form_values.expires == value %}selected{% endif %}>{{ t('publish.burn_toggle') if value == 'burn' else label }}</option>
-            {% endfor %}
-        </select>
-    </label>
     <span class="propbar-right">
         <span class="version-indicator" aria-live="polite">
             <span class="dot"></span>

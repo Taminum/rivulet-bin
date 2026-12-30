@@ -3053,6 +3053,7 @@ a.line-no:hover {
 }
 
 .doc-card {
+    flex-shrink: 0;
     background: var(--panel-2);
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
@@ -4798,9 +4799,16 @@ html:not(.js) [data-fullscreen-toggle] {
     }
 
     .topbar .btn.keep .btn-label,
-    .topbar-user .user,
     .topbar .btn kbd {
         display: none;
+    }
+
+    .topbar-user .user {
+        display: inline-block;
+        max-width: 84px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        font-size: 12px;
     }
 
     .work {
