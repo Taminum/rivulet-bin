@@ -1,23 +1,33 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_warning %}
 
 {% block head_meta %}<meta name="robots" content="noindex, nofollow">{% endblock %}
+{% block body_class %}state-page{% endblock %}
+{% block topbar_crumb %}<b>{{ t("reveal.title") }}</b>{% endblock %}
 
 {% block content %}
-<section class="surface surface-narrow">
-    <p class="eyebrow">{{ t("reveal.eyebrow") }}</p>
-    <h1>{{ t("reveal.title") }}</h1>
-    <p class="mini-note">
-        {% if remaining_views <= 1 %}
-        {{ t("reveal.message_burn") }}
-        {% else %}
-        {{ t("reveal.message_views", count=remaining_views) }}
-        {% endif %}
-    </p>
-    <form method="post" action="/open/{{ slug }}" class="form-actions" data-reveal-form data-reveal-slug="{{ slug }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        {% if view_key %}<input type="hidden" name="key" value="{{ view_key }}">{% endif %}
-        <button type="submit" class="button primary">{{ t("reveal.open_button") }}</button>
-        <a class="button secondary" href="/">{{ t("home.title") }}</a>
-    </form>
+<section class="state-shell">
+    <div class="state-card surface">
+        <div class="state-icon warn" aria-hidden="true">{{ icon_warning() }}</div>
+        <p class="eyebrow">{{ t("reveal.eyebrow") }}</p>
+        <h1>{{ t("reveal.title") }}</h1>
+        <p class="state-copy">
+            {% if remaining_views <= 1 %}
+            {{ t("reveal.message_burn") }}
+            {% else %}
+            {{ t("reveal.message_views", count=remaining_views) }}
+            {% endif %}
+        </p>
+        <div class="state-note">
+            <span class="dot warn-dot" aria-hidden="true"></span>
+            <span>{{ t("reveal.warning_label") }} · {{ t("reveal.secure_note") }}</span>
+        </div>
+        <form method="post" action="/open/{{ slug }}" class="form-actions state-actions" data-reveal-form data-reveal-slug="{{ slug }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            {% if view_key %}<input type="hidden" name="key" value="{{ view_key }}">{% endif %}
+            <button type="submit" class="btn primary">{{ t("reveal.open_button") }}</button>
+            <a class="btn ghost" href="/">{{ t("error.back_home") }}</a>
+        </form>
+    </div>
 </section>
 {% endblock %}

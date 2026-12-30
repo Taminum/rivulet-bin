@@ -1,14 +1,17 @@
 {% extends "base.html" %}
 
+{% block body_class %}state-page{% endblock %}
+{% block topbar_crumb %}<b>{{ title }}</b>{% endblock %}
+
 {% block content %}
-<section class="page-titlebar">
-    <div>
-        <p class="eyebrow">{{ site_name }}</p>
+<section class="state-shell">
+    <div class="state-card surface">
+        <p class="eyebrow">{{ t("error.eyebrow") }}</p>
         <h1>{{ title }}</h1>
-        <p class="meta-line">{{ error_message }}</p>
-    </div>
-    <div class="view-actions">
-        <a class="button primary" href="/">{{ t("error.back_home") }}</a>
+        <p class="state-copy">{{ error_message }}</p>
+        <div class="form-actions state-actions">
+            <a class="btn primary" href="/">{{ t("error.back_home") }}</a>
+        </div>
     </div>
 </section>
 {% endblock %}

@@ -1,0 +1,63 @@
+{% from "_icons.html" import icon_close, icon_warning %}
+<div class="share-dialog" data-share-dialog data-open="false" aria-hidden="true">
+    <button class="share-backdrop" type="button" data-share-close aria-label="{{ t('account.close_share_dialog') }}"></button>
+    <section class="share-panel surface surface-narrow" role="dialog" aria-modal="true" aria-labelledby="share-dialog-title">
+        <div class="share-panel-header">
+            <div>
+                <h2 id="share-dialog-title" data-share-dialog-title>{{ share_title }}</h2>
+                <p class="mini-note" data-share-dialog-slug>{{ share_sub }}</p>
+            </div>
+            <button class="icon-btn" type="button" data-share-close aria-label="{{ t('site.close') }}">{{ icon_close() }}</button>
+        </div>
+
+        <div class="dialog-body share-dialog-body">
+            <div>
+                <div class="share-main">
+                    <input type="text" readonly class="share-main-input" data-share-input="public" value="{{ share_public_url }}" aria-label="{{ t('share.main_link') }}">
+                    <button type="button" class="btn primary" data-copy="{{ share_public_url }}" data-share-copy="public" data-share-main-copy><span data-btn-label>{{ t("share.copy_main") }}</span></button>
+                </div>
+                <div class="share-copied" data-share-copied aria-live="polite">{{ t("share.copied") }}</div>
+            </div>
+
+            <div class="share-rows">
+                <div class="share-row" data-share-row="raw" {% if not share_has_raw %}hidden{% endif %}>
+                    <div class="lab">
+                        <strong>{{ t("share.raw_title") }}</strong>
+                        <span>{{ t("share.raw_copy") }}</span>
+                    </div>
+                    <span class="val" data-share-display="raw">{{ share_raw_url }}</span>
+                    <input type="hidden" data-share-input="raw" value="{{ share_raw_url }}">
+                    <button type="button" class="btn sm" data-copy="{{ share_raw_url }}" data-share-copy="raw"><span data-btn-label>{{ t("common.copy") }}</span></button>
+                </div>
+
+                <div class="share-row" data-share-row="pdf" {% if not share_has_pdf %}hidden{% endif %}>
+                    <div class="lab">
+                        <strong>{{ t("share.pdf_title") }}</strong>
+                        <span>{{ t("share.pdf_copy") }}</span>
+                    </div>
+                    <span class="val" data-share-display="pdf">{{ share_pdf_url }}</span>
+                    <input type="hidden" data-share-input="pdf" value="{{ share_pdf_url }}">
+                    <a class="btn sm" data-share-pdf-link href="{{ share_pdf_url }}" target="_blank" rel="noopener"><span data-btn-label>{{ t("share.open") }}</span></a>
+                </div>
+
+                <div class="share-row" data-share-row="edit" {% if not share_has_edit %}hidden{% endif %}>
+                    <div class="lab">
+                        <strong>{{ t("share.edit_title") }}</strong>
+                        <span>{{ t("share.edit_copy") }}</span>
+                    </div>
+                    <span class="val" data-share-display="edit">{{ share_edit_url }}</span>
+                    <input type="hidden" data-share-input="edit" value="{{ share_edit_url }}">
+                    <button type="button" class="btn sm" data-copy="{{ share_edit_url }}" data-share-copy="edit"><span data-btn-label>{{ t("common.copy") }}</span></button>
+                </div>
+            </div>
+
+            <div class="share-warn" data-share-warn {% if not share_has_edit %}hidden{% endif %}>
+                {{ icon_warning() }}
+                <span>{{ t("share.edit_warning") }}</span>
+            </div>
+            {% if share_encrypted %}
+            <p class="share-note">{{ t("share.encrypted_note") }}</p>
+            {% endif %}
+        </div>
+    </section>
+</div>

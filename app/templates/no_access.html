@@ -1,16 +1,20 @@
 {% extends "base.html" %}
+{% from "_icons.html" import icon_lock %}
+
+{% block body_class %}state-page{% endblock %}
+{% block topbar_crumb %}<b>{{ t("access.private_title") }}</b>{% endblock %}
 
 {% block content %}
-<section class="page-titlebar">
-    <div>
+<section class="state-shell">
+    <div class="state-card surface">
+        <div class="state-icon" aria-hidden="true">{{ icon_lock() }}</div>
         <p class="eyebrow">{{ t("access.private_eyebrow") }}</p>
         <h1>{{ t("access.private_title") }}</h1>
-        <p class="meta-line">
-            <span>{{ t("access.private_message") }}</span>
-        </p>
-    </div>
-    <div class="view-actions">
-        <a class="button primary" href="/">{{ t("home.title") }}</a>
+        <p class="state-copy">{{ t("access.private_message") }}</p>
+        <div class="form-actions state-actions">
+            <a class="btn primary" href="/">{{ t("error.back_home") }}</a>
+            <a class="btn ghost" href="/search">{{ t("common.search") }}</a>
+        </div>
     </div>
 </section>
 {% endblock %}

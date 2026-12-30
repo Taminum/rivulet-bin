@@ -9,7 +9,7 @@
     <link rel="icon" type="image/svg+xml" href="/static/brand-owl.svg">
     <link rel="apple-touch-icon" href="/static/icons/icon-192.png">
     <link rel="manifest" href="/static/manifest.json">
-    <meta name="theme-color" content="#08090a">
+    <meta name="theme-color" content="#10171b">
     <script src="/static/theme-init.js?v={{ asset_version }}"></script>
     <link rel="preload" href="/static/vendor/inter/inter-400-latin.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="preload" href="/static/vendor/inter/inter-500-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -19,43 +19,90 @@
     <link rel="stylesheet" href="/static/styles.css?v={{ asset_version }}">
 </head>
 <body class="app-body {% block body_class %}{% endblock %}">
-    <header class="site-header">
-        <div class="shell topbar">
-            <div class="topbar-left">
-                <a class="brand" href="/">
-                    <span class="brand-mark" aria-hidden="true">
-                        <img src="/static/brand-owl.svg" alt="" width="28" height="28">
-                    </span>
-                    <span class="brand-copy">
-                        <strong>{{ site_name }}</strong>
-                    </span>
-                </a>
-            </div>
-
-            {% block topbar_editor %}{% endblock %}
-
-            <div class="topbar-right">
+    {% from "_icons.html" import owl_mark, icon_theme, icon_search, icon_logout, icon_sliders %}
+    <div class="app {% block app_class %}{% endblock %}">
+        <header class="topbar">
+            <a class="brand" href="/" aria-label="{{ site_name }}">
+                <span class="mark" aria-hidden="true">{{ owl_mark() }}</span>
+                <span class="brand-name">{{ site_name }}</span>
+            </a>
+            <span class="crumb-sep" aria-hidden="true">/</span>
+            <span class="crumb">{% block topbar_crumb %}<b>{{ title }}</b>{% endblock %}</span>
+            <span class="top-spacer"></span>
+            <div class="topbar-actions">
                 {% block topbar_actions %}
-                <a href="/about">{{ t("site.about") }}</a>
+                <a class="btn sm ghost topbar-link" href="/search">{{ icon_search() }}<span class="btn-label">{{ t("common.search") }}</span></a>
+                <a class="btn sm ghost topbar-link" href="/about">{{ t("site.about") }}</a>
                 {% endblock %}
+            </div>
+            <button class="cmd" type="button" data-command-open data-keyshortcut="Mod+K" aria-label="{{ t('palette.title') }}" title="{{ t('palette.title') }}">
+                <kbd><span data-mod>⌘</span>K</kbd><span class="cmd-label">{{ t("palette.label") }}</span>
+            </button>
+            <div class="topbar-user">
                 {% if current_user %}
-                <a class="topbar-account-link" href="/account">@{{ current_user.username }}</a>
-                <a href="/account?tab=settings" {% if request.url.path == '/account' and request.query_params.get('tab') == 'settings' %}class="is-active"{% endif %}>{{ t("account.section_settings") }}</a>
+                <a class="user" href="/account">@{{ current_user.username }}</a>
+                <a class="icon-btn bordered settings-link" href="/account?tab=settings" aria-label="{{ t('common.settings') }}" title="{{ t('common.settings') }}">{{ icon_sliders() }}</a>
                 <form method="post" action="/logout" class="topbar-logout-form">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-                    <button type="submit" class="nav-button topbar-logout-button">{{ t("site.logout") }}</button>
+                    <button type="submit" class="icon-btn topbar-logout-button" aria-label="{{ t('site.logout') }}" title="{{ t('site.logout') }}">{{ icon_logout() }}</button>
                 </form>
                 {% else %}
-                <a href="/login">{{ t("site.login") }}</a>
-                <a href="/register">{{ t("site.register") }}</a>
+                <a class="top-link" href="/login">{{ t("site.login") }}</a>
+                <a class="btn sm primary top-register" href="/register">{{ t("site.register") }}</a>
                 {% endif %}
-                <button type="button" class="theme-toggle" data-theme-toggle aria-label="{{ t('common.theme') }}">{{ t("theme.auto") }}</button>
+                <button type="button" class="icon-btn bordered theme-toggle" data-theme-toggle aria-label="{{ t('common.theme_icon') }}" title="{{ t('common.theme_icon') }}">{{ icon_theme() }}</button>
             </div>
-        </div>
-    </header>
-    <main class="shell page-shell {% block page_shell_class %}{% endblock %}">
-        {% block content %}{% endblock %}
-    </main>
+        </header>
+
+        {% block propbar %}{% endblock %}
+
+        <main class="{% block main_class %}page-shell{% endblock %}">
+            {% block content %}{% endblock %}
+        </main>
+
+        {% block mobile_bar %}{% endblock %}
+
+        <footer class="statusbar">
+            <span class="sg">{% block statusbar_left %}<b>{{ site_name }}</b><span>{{ tagline }}</span>{% endblock %}</span>
+            <span class="sg status-center">{% block statusbar_center %}{% endblock %}</span>
+            <span class="sg status-right">{% block statusbar_right %}<a href="/search">{{ t("common.search") }}</a><a href="/about">{{ t("site.about") }}</a>{% endblock %}</span>
+        </footer>
+    </div>
+
+    <div class="share-dialog palette-dialog" data-command-palette data-open="false" aria-hidden="true">
+        <button class="share-backdrop" type="button" data-command-close aria-label="{{ t('site.close') }}"></button>
+        <section class="palette-panel" role="dialog" aria-modal="true" aria-labelledby="palette-title">
+            <h2 id="palette-title" class="sr-only">{{ t("palette.title") }}</h2>
+            <div class="palette-search">
+                {{ icon_search() }}
+                <input type="search" data-command-input placeholder="{{ t('palette.placeholder') }}" aria-label="{{ t('palette.title') }}" autocomplete="off">
+            </div>
+            <div class="palette-list" data-command-list>
+                <p class="palette-group">{{ t("palette.navigation") }}</p>
+                <a class="palette-item" href="/" data-command-item data-command-label="{{ t('home.title') }}"><span>{{ t("home.title") }}</span></a>
+                <a class="palette-item" href="/search" data-command-item data-command-label="{{ t('common.search') }}"><span>{{ t("common.search") }}</span></a>
+                <a class="palette-item" href="/about" data-command-item data-command-label="{{ t('site.about') }}"><span>{{ t("site.about") }}</span></a>
+                {% if current_user %}
+                <a class="palette-item" href="/account" data-command-item data-command-label="{{ t('site.profile') }}"><span>{{ t("site.profile") }}</span></a>
+                <a class="palette-item" href="/account?tab=settings" data-command-item data-command-label="{{ t('common.settings') }}"><span>{{ t("common.settings") }}</span></a>
+                {% else %}
+                <a class="palette-item" href="/login" data-command-item data-command-label="{{ t('site.login') }}"><span>{{ t("site.login") }}</span></a>
+                <a class="palette-item" href="/register" data-command-item data-command-label="{{ t('site.register') }}"><span>{{ t("site.register") }}</span></a>
+                {% endif %}
+                <p class="palette-group">{{ t("palette.actions") }}</p>
+                <button type="button" class="palette-item" data-command-item data-command-action="theme" data-command-label="{{ t('palette.theme') }}"><span>{{ t("palette.theme") }}</span></button>
+                <button type="button" class="palette-item" data-command-item data-command-action="quiet" data-command-label="{{ t('palette.quiet') }}"><span>{{ t("palette.quiet") }}</span></button>
+                <button type="button" class="palette-item" data-command-item data-command-action="fullscreen" data-command-label="{{ t('palette.fullscreen') }}"><span>{{ t("palette.fullscreen") }}</span></button>
+                <button type="button" class="palette-item" data-command-item data-command-action="panel" data-command-label="{{ t('palette.panel') }}"><span>{{ t("palette.panel") }}</span></button>
+                <button type="button" class="palette-item" data-command-item data-command-action="share" data-command-label="{{ t('palette.share') }}"><span>{{ t("palette.share") }}</span></button>
+                <p class="palette-empty" data-command-empty hidden>{{ t("palette.empty") }}</p>
+            </div>
+            <div class="palette-foot">{{ t("palette.hint") }}</div>
+        </section>
+    </div>
+
+    <div class="toast" data-toast role="status" aria-live="polite"></div>
+
     <script src="/static/vendor/codemirror/codemirror.min.js?v={{ asset_version }}" defer></script>
     <script src="/static/vendor/codemirror/addon/edit/matchbrackets.min.js?v={{ asset_version }}" defer></script>
     <script src="/static/vendor/codemirror/addon/mode/overlay.min.js?v={{ asset_version }}" defer></script>

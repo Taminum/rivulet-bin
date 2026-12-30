@@ -1,9 +1,9 @@
 <div class="history-drawer" data-history-drawer aria-hidden="true">
     <button type="button" class="history-backdrop" data-history-close aria-label="{{ t('history.close_label') }}"></button>
-    <aside class="history-panel">
+    <aside class="history-panel" role="dialog" aria-modal="true" aria-label="{{ t('site.recent') }}">
         <div class="history-panel-header">
             <strong>{{ t("site.recent") }}</strong>
-            <button type="button" class="history-close" data-history-close aria-label="{{ t('site.close') }}">{{ t("site.close") }}</button>
+            <button type="button" class="icon-btn" data-history-close aria-label="{{ t('site.close') }}">×</button>
         </div>
 
         {% if history_items %}
