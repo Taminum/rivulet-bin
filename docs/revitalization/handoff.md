@@ -96,20 +96,23 @@ python -c "import secrets; print(secrets.token_hex(32))"
 - `DATABASE_URL=postgresql+psycopg://<user>:<url-encoded-password>@db:5432/rivulet` — согласован с `POSTGRES_*`;
 - при необходимости `PUBLIC_BASE_URL=https://<ваш-стенд>` (рекомендуется за reverse proxy), `FORWARDED_ALLOW_IPS=<IP/CIDR прокси>` (в Compose по умолчанию `127.0.0.1`), `ENABLE_TITLE_FETCH=0`, `ENABLE_API_DOCS=0`.
 
+Для приёмки **этого RC** собирайте образ из текущего checkout (в `docker-compose.yml` указан опубликованный `ghcr.io/taminum/rivulet-bin:latest`, который до мержа PR #5 содержит предыдущую версию, а не RC):
+
 ```bash
 docker compose config          # проверка конфигурации (выполнено локально с dev-.env: rc=0; с пустым SECRET_SALT — ошибка интерполяции)
-docker compose up -d
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d
 docker compose ps
 curl -fsS http://localhost:15212/healthz
 ```
 
-`docker-entrypoint.sh` выполняет `python -m alembic upgrade head`, затем `exec` Uvicorn; `app` ждёт healthcheck `db` (`postgres:16-alpine`) и имеет собственный healthcheck на `/healthz`. Порт по умолчанию — `15212`. Локальная сборка из исходников: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build -d`.
+После мержа PR #5 и публикации образа в GHCR можно запускать опубликованный образ: `docker compose up -d` (без `-f docker-compose.dev.yml`). `docker-entrypoint.sh` выполняет `python -m alembic upgrade head`, затем `exec` Uvicorn; `app` ждёт healthcheck `db` (`postgres:16-alpine`) и имеет собственный healthcheck на `/healthz`. Порт по умолчанию — `15212`.
 
 **Backup / restore / rollback (PostgreSQL):**
 
 ```bash
-# Backup до миграции/экспериментов — внутри контейнера БД, чтобы использовать его POSTGRES_USER/POSTGRES_DB
-docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner --no-privileges' > rivulet-backup.dump
+# Backup до миграции/экспериментов — внутри контейнера БД, чтобы использовать его POSTGRES_USER/POSTGRES_DB.
+# Пишем во временный файл и подменяем предыдущий backup только после успешного pg_dump.
+docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --format=custom --no-owner --no-privileges' > rivulet-backup.dump.tmp && mv rivulet-backup.dump.tmp rivulet-backup.dump
 
 # Restore в чистую БД (проверка восстановления)
 docker compose exec -T db sh -c 'createdb -U "$POSTGRES_USER" rivulet_restore'
@@ -119,7 +122,7 @@ docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d rivulet_resto
 docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists --no-owner --no-privileges' < rivulet-backup.dump
 ```
 
-Для хостового `pg_dump`/`pg_restore` используйте схему `postgresql://` (не `postgresql+psycopg://`) и клиент версии не новее сервера (в CI ставится `postgresql-client-16`). **SQLite:** остановите приложение и скопируйте файл БД (и `-wal`/`-shm`, если есть) либо `sqlite3 pastebin.db ".backup 'pastebin-backup.db'"`. **Основной rollback:** остановить приложение, восстановить backup и запустить предыдущий образ/версию; `alembic downgrade 0001_baseline` удаляет новые колонки/данные и допустим только на тестовом/стейджинге (никогда не вместо backup). Production-миграцию без разрешения владельца не выполнять.
+Для хостового `pg_dump`/`pg_restore` используйте схему `postgresql://` (не `postgresql+psycopg://`) и клиент **той же мажорной версии**, что и сервер (для PostgreSQL 16 — `postgresql-client-16`, как в CI): более старый `pg_dump` отказывается работать с более новым сервером, а более новый может добавить в dump неподдерживаемый сервером параметр (`SET transaction_timeout = 0`). **SQLite:** остановите приложение и скопируйте файл БД (и `-wal`/`-shm`, если есть) либо `sqlite3 pastebin.db ".backup 'pastebin-backup.db'"`. **Основной rollback:** остановить приложение, восстановить backup и запустить предыдущий образ/версию; `alembic downgrade 0001_baseline` удаляет новые колонки/данные и допустим только на тестовом/стейджинге (никогда не вместо backup). Production-миграцию без разрешения владельца не выполнять.
 
 PG migration/rollback rehearsal (CI `postgres` на `c109d1c`, 351 passed): legacy-схема `f2acec5` с синтетикой → `pg_dump -Fc` до → restore в чистую БД → `alembic upgrade head` → проверка всех сущностей (ID, slug, владельцы, коллабораторы, edit keys, ревизии, ссылки, шифротекст, заметки, закладки, стикеры, visibility, session-поля, expiry/типы) → повторный `upgrade head` (идемпотентно) → `pg_dump` после → restore в чистую БД → проверка и вставка новой строки с дефолтами. `downgrade 0001_baseline` + повторный upgrade покрыты `tests/test_migrations.py`.
 
