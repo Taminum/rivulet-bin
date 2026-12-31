@@ -10,5 +10,6 @@ application does not load any CDN or third-party runtime resources.
 | Inter | 4.x woff2 subsets (400/500/600/700) | SIL Open Font License 1.1 | `inter/LICENSE.txt` |
 | DejaVu Sans | TTF used for PDF export | Bitstream Vera / DejaVu (public domain additions) | `dejavu/LICENSE.txt` |
 
-The project's own license is not set by the engineering team; see the
-repository owner for that decision.
+The project itself is licensed under the GNU Affero General Public License v3.0
+(AGPL-3.0); see the LICENSE file at the repository root. Vendored components keep
+their own licenses listed above.

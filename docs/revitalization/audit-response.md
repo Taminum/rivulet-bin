@@ -36,7 +36,7 @@
 
 - **Изменено (этот docs-only PR):** в шапках `handoff.md`, `closure-matrix.md` и блоке «Фактическое состояние» `plan.md` зафиксированы финальный содержательный SHA `5a67ac76f0819341243c3abd79036b1b2aee1f40` (merge PR #23), PR #22 (`e419aa6`) и PR #21 (`9fce464`), дата 2026-12-30, пометка о docs-синхронизации поверх: PR #24 (docs-only синхронизация RIVU-24, ветка `capy/final-sync`); актуальная голова ветки = PR #5 `headRefOid`.
 - **Цифры сверены с CI и локальным прогоном:** pytest SQLite **374 passed, 3 skipped** (CI 36.37 с; локально 84.41 с); pytest PostgreSQL 16 в CI **375 passed, 2 skipped** (59.23 с, включая legacy-rehearsal); browser smoke **2 passed**; Node-харнессы **10/10, 10/10, 6/6, 4/4**; `ruff` — **All checks passed**; `pip-audit` — 1 advisory `pillow 13.0.0` / `CVE-2026-137940` (fix versions пусты, остаточный риск); CI на `d6b8182` (PR #23, run `52716199007`) и на `5a67ac7` (PR #5, run `52718166557`) — **7/7 jobs green**.
-- **Матрица:** скриптовая сверка `closure-matrix.md` — 59 строк (`CM-01`…`CM-59`, без пропусков и дублей), **54 `fixed-in-branch` / 5 `deferred`**; `deferred`: CM-41, CM-43, CM-44, CM-58, CM-59. `decisions.md` — D-01…D-18.
+- **Матрица:** скриптовая сверка `closure-matrix.md` — 59 строк (`CM-01`…`CM-59`, без пропусков и дублей), **55 `fixed-in-branch` / 2 `accepted` / 2 `deferred`**; `deferred`: CM-41, CM-43, CM-44, CM-58, CM-59. `decisions.md` — D-01…D-18.
 
 ## §4.2. Мелкие UI-заусенцы (все закрыты в PR #23 и проверены живым Chromium)
 
@@ -85,7 +85,7 @@ Draft RC PR #5 (`revitalization` → `main`) не изменялся в теле
 ## Открытые остатки и решения владельца
 
 - **CM-41 (deferred):** неотслеживаемые SVG-файлы в основном клоне владельца вне репозитория (в git/worktree отсутствуют; на RC не влияет).
-- **CM-43 (deferred):** лицензия проекта не назначена — вопрос владельца; `LICENSE` не добавлялся и не изменялся.
+- **CM-43 (fixed-in-branch, 2026-12-31):** владелец выбрал AGPL-3.0; `LICENSE` добавлен, README/vendor/OCI-label обновлены (D-19).
 - **CM-44 / CM-58 (deferred):** принятие остаточного риска по Pillow `CVE-2026-137940`; фикса нет, путь `ImageMath`/недоверенные изображения недостижим; обновить lock при выходе исправленной версии.
 - **CM-59 (deferred):** несрочный техдолг §4.3 — DNS-таймаут `getaddrinfo` в `metadata_fetch.py`, размеры `paste_routes.py`/`services.py`, переезд тестового клиента на `httpx2` (1 warning `StarletteDeprecationWarning`).
 - **Авто-ревью Capy:** не завершилось с `insufficient_credits` на PR #19, #21, #22, #23 — findings пустые, но это **не** означает отсутствие замечаний; требуется ручная проверка diff или перезапуск при доступных кредитах. Контрольный diff-пакет для Джеммы: `~/.capy/artifacts/captain-rivuet-bin/handoffs/rivu-04/final/control-check-diff.patch` (9fce464…5a67ac7) и `control-check-summary.md`.
@@ -118,3 +118,5 @@ PostgreSQL: CI job `postgres` (`postgres:16` + `postgresql-client-16`, `TEST_DAT
 - `handoffs/rivu-04/final/revitalization_audit.md` — исходный аудит.
 - `handoffs/rivu-04/final/control-check-diff.patch`, `control-check-summary.md`.
 - `handoffs/rivu-04/final/{handoff,closure-matrix,decisions,existing-db-rehearsal,audit-response}.md` — актуальные копии из репо.
+
+> **2026-12-31:** владелец принял остаточный риск Pillow (CM-44/CM-58 → `accepted`, D-19), выбрал лицензию AGPL-3.0 (CM-43 → `fixed-in-branch`), программа закрыта релизом `v1.0.0`.
