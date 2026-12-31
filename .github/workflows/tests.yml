@@ -273,8 +273,11 @@ jobs:
             org.opencontainers.image.title=Rivulet Bin
             org.opencontainers.image.description=Self-hosted pastebin, Markdown notebook, link shortener and team workspace — FastAPI, SQLite/PostgreSQL, PWA, zero-knowledge pastes, Docker Compose.
             org.opencontainers.image.source=https://github.com/Taminum/rivulet-bin
+            org.opencontainers.image.licenses=AGPL-3.0-only
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
             type=ref,event=tag
             type=sha,prefix=sha-
 

@@ -154,7 +154,7 @@
 - **PDF-шрифт:** вендорен `app/static/vendor/dejavu/DejaVuSans.ttf` (756 072 байт) + `LICENSE.txt` (Bitstream Vera/DejaVu); Inter woff2-сабсеты fpdf2 не читает.
 - **Vendor-лицензии:** `app/static/vendor/inter/LICENSE.txt` (OFL 1.1), `codemirror/LICENSE.txt` (MIT), `marked/LICENSE.md` (MIT v15.0.7), `dejavu/LICENSE.txt`, `app/static/vendor/README.md`; проверка — `tests/test_engineering.py::test_vendor_license_files_are_present`.
 - **Pillow `CVE-2026-137940`:** остаточный advisory без fix versions; `pillow==13.0.0` обязателен для `fpdf2`. Приложение генерирует только текстовый PDF, не вызывает `ImageMath` и не обрабатывает недоверенные изображения — затронутый код-путь недостижим. CI `dependency-audit` намеренно non-blocking и загружает отчёты; локальный `pip-audit` по обоим локам подтверждает единственный advisory. Принятие остаточного риска и обновление лока при выходе фикса — за владельцем (повторная проверка RIVU-22: D-18, CM-58; CM-44 остаётся deferred).
-- **Лицензия проекта:** не назначалась командой; файл `LICENSE` не добавлен (решение владельца).
+- **Лицензия проекта:** решение владельца 2026-12-30 — AGPL-3.0; файл `LICENSE` добавлен 2026-12-31 (D-19).
 
 ### D-15. UX B.2 «Refined Workbench»
 
@@ -190,7 +190,18 @@
 - **Косметика §4.3:** удалён неиспользуемый `app/static/vendor/marked/marked.min.js` (лицензия `marked/LICENSE.md` и запись в vendor README сохранены), комментарий «bleach pipeline» в `app/static/app.js` заменён на `markdown + nh3 pipeline`. Остальные пункты §4.3 — DNS-таймаут `socket.getaddrinfo` в `app/metadata_fetch.py`, размеры `paste_routes.py`/`services.py`, переезд тестового клиента на `httpx2` — осознанно отложены в следующую итерацию (CM-59).
 - **Pillow `CVE-2026-137940` — повторная проверка 2026-12-30 (UTC):** исправления нет. `pip index versions pillow` (venv): установлен и последний — `13.0.0`; PyPI JSON: latest `13.0.0` (выпущен 2026-10-16), других версий 13+/14+ нет; OSV `GHSA-rr9w-vmjp-9cg9` / `CVE-2026-137940`: affected range `introduced: 0`, `last_affected: 13.0.0` — уязвимы все версии ≤13.0.0, понижение версии не устраняет проблему; `pip-audit 2.10.1 -r requirements.txt` и `-r requirements-dev.txt`: по 1 advisory, `pillow 13.0.0`, `fix_versions` пусты. Уязвимость — `ImageMath` integer div/mod (`INT32_MIN / -1`) на пикселях mode-`I` изображения из недоверенного TIFF → SIGFPE (CWE-190, отказ в обслуживании). В приложении `PIL`/`ImageMath` не импортируются (`rg` по `app` — 0 совпадений), изображения не принимаются и не обрабатываются, PDF генерируется только текстом через `fpdf2 2.9.0` (который требует Pillow `!=9.2.*,>=8.3.2`). Затронутый код-путь недостижим; lock-файлы не менялись; `dependency-audit` остаётся non-blocking; обновить lock при выходе фикса. Остаточный риск принимает владелец (CM-44/CM-58).
 
+### D-19. Лицензия AGPL-3.0, принятие риска Pillow, версионный релиз v1.0.0 и закрытие программы (2026-12-31)
+
+- **Лицензия:** владелец выбрал **AGPL-3.0**; в корень добавлен канонический `LICENSE` (GNU Affero General Public License v3.0, 661 строка), README и `app/static/vendor/README.md` обновлены, в OCI-label образа — `org.opencontainers.image.licenses=AGPL-3.0-only`; CM-43 закрыт.
+- **Pillow `CVE-2026-137940`:** остаточный риск принят владельцем (2026-12-30) — фикса нет, путь `ImageMath` div/mod недостижим (PIL в `app` не импортируется, PDF только текстовый); CM-44/CM-58 переведены в `accepted`; lock обновить при выходе фикса.
+- **Версионный релиз:** тег `v1.0.0` + GitHub Release + versioned-теги GHCR (`1.0.0`, `1.0`, `v1.0.0`, `latest`) — в docker job добавлены `type=semver` теги; `CHANGELOG.md` с release notes.
+- **Закрытие программы RIVU-04:** все волны P0/P1/P2/UX B.2 и аудит закрыты; ветки `capy/*` и `revitalization` удалены, дальнейшее развитие — от `main`.
+- **История:** 2026-12-31 `main` переписан (RIVU-27): из сообщений коммитов удалены трейлеры `Co-authored-by: capy-ai[bot]` и `Co-Authored-By: Claude Sonnet 5` (трейлеры владельца сохранены), содержимое файлов не менялось (tree hash совпал); старые SHA в хронологии — исторические. `refs/pull/*` на GitHub неизменяемы.
+- **README:** сокращён до лендинга (~70 строк); детальные разделы перенесены без потери в `docs/guide.md`.
+
 ## Решения, остающиеся за владельцем
+
+> **Статус на 2026-12-31:** пункты 1–3 закрыты владельцем — лицензия AGPL-3.0 (D-19), риск Pillow принят (D-19), RC смержен в `main` (после переписывания истории `main` = `7109d6b`), выпущен релиз `v1.0.0`; пункты 4–6 остаются справочными/опциональными.
 
 1. **Лицензия проекта.** Команда не назначает лицензию за владельца; файл `LICENSE` не добавлен. Нужно выбрать лицензию и добавить файл (при желании — отдельным PR). Вендоренные ассеты уже имеют собственные лицензии.
 2. **Принятие остаточного Pillow `CVE-2026-137940`.** Повторная проверка 2026-12-30 (D-18): фикса всё ещё нет (`latest 13.0.0`; OSV affected ≤13.0.0; `pip-audit` fix_versions пусты), `pillow==13.0.0` требуется `fpdf2`. Затронутый код-путь (`ImageMath`/недоверенные изображения) в приложении недостижим (нет импорта PIL/ImageMath, только текстовый PDF). Нужно явно принять остаточный риск до выхода фикса и обновить lock, когда fix появится. CI `dependency-audit` остаётся non-blocking.
