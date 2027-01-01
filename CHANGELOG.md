@@ -2,6 +2,21 @@
 
 All notable changes to Rivulet Bin are documented in this file.
 
+## [1.0.1] — 2027-01-01
+
+### Added
+
+- **One-command installer** — `install.sh` (Bash, Linux) creates a working Rivulet Bin + PostgreSQL 16 installation from the published GHCR image without `git clone`, Python or manual `.env` editing. It checks Docker, the Docker daemon, Compose v2, required utilities, the port and the target directory; prompts for the install directory, HTTP port and PostgreSQL password (hidden input; empty generates a strong random password; custom passwords are confirmed); generates a 64-hex `SECRET_SALT`; writes `.env` with mode `0600` and a URL-encoded `DATABASE_URL`; quotes secrets safely for Compose dotenv; validates `docker compose config`; waits for both services to become healthy and `/healthz` to return HTTP 200; supports `--dir`, `--port`, `--bind`, `--public-url`, `--version`, `--non-interactive`, `--password-stdin`, `--dry-run`, `--help`; never prints secrets and never overwrites, prunes or deletes existing data. Released as the `install.sh` asset together with `install.sh.sha256` for SHA-256 verification.
+- **Russian README** — `README.ru.md` with a complete Russian description, Quick Start, screenshots, features, documentation and license; `README.md` and `README.ru.md` link to each other at the top (`English | Русский`).
+- **README restructure** — both READMEs now start with Quick Start (requirements, one published command from the v1.0.1 release, interactive prompts, application URL, separate SHA-256 verification), followed by screenshots, features, documentation and license. Local Run, Python/venv/pip, source builds, the dev overlay and the configuration table were moved out of the landing page.
+- **Documentation** — `docs/guide.md` updated for v1.0.1: one-command installer, manual Docker Compose with `.env.example` as the alternative (including Windows/macOS with Docker, no PowerShell installer), HTTPS and reverse proxy, stack management (`ps`/`logs`/`stop`/`start`/`down` without `-v`), data persistence with the named volume, `pg_dump`/volume backups and version upgrades (`docker compose pull && docker compose up -d`, migrations in the entrypoint).
+- **GitHub topics** — repository topics added for the project stack and use cases.
+
+### Upgrade notes
+
+- Existing manual Docker Compose installations keep working; update the image tag to `ghcr.io/taminum/rivulet-bin:1.0.1` (or `:latest`) and run `docker compose pull && docker compose up -d`. The container entrypoint runs `alembic upgrade head` automatically.
+- The one-command installer is new in this release; no data migration is required for existing installations.
+
 ## [1.0.0] — 2026-12-31
 
 First versioned release: the RIVU-04 Revitalization program (P0/P1/P2 + UX B.2) is complete, independently audited and closed.

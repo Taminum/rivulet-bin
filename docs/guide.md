@@ -1,14 +1,16 @@
 # Rivulet Bin — guide
 
-Full reference for Rivulet Bin v1.0.0: features, configuration, visibility and expiry rules, editing and revisions,
+Full reference for Rivulet Bin v1.0.1: features, configuration, visibility and expiry rules, editing and revisions,
 import/export, sessions and security, PWA, database migrations and backup, tests and self-hosting details.
-For a quick overview and screenshots see the [README](../README.md).
+For a quick overview and screenshots see the [README](../README.md) or [README.ru.md](../README.ru.md).
 
 ## Contents
 
 - [Features](#features)
 - [Requirements](#requirements)
-- [Quick Install (Docker Compose)](#quick-install-docker-compose)
+- [One-Command Installer (Linux)](#one-command-installer-linux)
+- [Manual Install (Docker Compose)](#manual-install-docker-compose)
+- [HTTPS and Reverse Proxy](#https-and-reverse-proxy)
 - [Configuration](#configuration)
 - [Local Run](#local-run)
 - [Reproducible Dependencies and Tooling](#reproducible-dependencies-and-tooling)
@@ -43,13 +45,62 @@ For a quick overview and screenshots see the [README](../README.md).
 
 ## Requirements
 
+- **Linux host (`amd64` or `arm64`) with Docker and Docker Compose v2** for the one-command installer; no Python, git or Node is required on the host.
 - **Python 3.11** for local runs and for the container (`Dockerfile` pins `python:3.11.13-slim-bookworm` by digest).
-- Docker with Compose for the containerized stack, or a local Python 3.11 virtual environment.
-- SQLite is built into Python; PostgreSQL 16 is used by the bundled Compose file.
+- Docker with Compose v2 for the containerized stack, or a local Python 3.11 virtual environment. On Windows and macOS use Docker Desktop with Compose v2 and the manual Compose path below.
+- SQLite is built into Python; PostgreSQL 16 is used by the bundled Compose file and by the installer.
 
-## Quick Install (Docker Compose)
+## One-Command Installer (Linux)
 
-The project publishes a ready-to-run multi-arch image to GHCR (`ghcr.io/taminum/rivulet-bin:latest`, an OCI index for `linux/amd64` and `linux/arm64`). Docker Compose requires a `.env` file:
+`install.sh` is the versioned Bash installer for Linux hosts (`amd64`/`arm64`) with Docker and Docker Compose v2. It creates a working Rivulet Bin installation with PostgreSQL 16 from the published GHCR image without `git clone`, Python or manual `.env` editing. Download it from the v1.0.1 GitHub Release over HTTPS and run it only if the download succeeds:
+
+```bash
+curl -fsSL -o rivulet-install.sh https://github.com/Taminum/rivulet-bin/releases/download/v1.0.1/install.sh && bash rivulet-install.sh
+```
+
+The release also publishes `install.sh.sha256`; to download and verify the script separately:
+
+```bash
+curl -fsSLO https://github.com/Taminum/rivulet-bin/releases/download/v1.0.1/install.sh
+curl -fsSLO https://github.com/Taminum/rivulet-bin/releases/download/v1.0.1/install.sh.sha256
+sha256sum -c install.sh.sha256
+bash install.sh
+```
+
+Before changing anything the installer checks that Docker is in `PATH`, the Docker daemon is reachable, `docker compose version` works (Compose v2), the required shell utilities are available (`bash`, `od`, `tr`, `awk`, `sed`, `grep`, `mktemp`, `chmod`, `stat`, `id`, plus standard coreutils; `curl` is not required), the chosen port is free and the target directory is safe to use. It never installs packages and never uses `sudo`.
+
+Interactive prompts (skipped with `--non-interactive`):
+
+1. **Install directory** — Enter uses `./rivulet-bin`.
+2. **HTTP port** — Enter uses `15212`.
+3. **PostgreSQL password** — hidden input; Enter generates a strong random password (24 random bytes, 48 hex characters). A custom password is asked twice and must match. The PostgreSQL password is a database credential, not a Rivulet Bin account: register the application account in the web UI after the start. `SECRET_SALT` (64 hex characters) is always generated automatically from `/dev/urandom`.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dir DIR` | Installation directory (default `./rivulet-bin`). |
+| `--port PORT` | HTTP port published by the app (default `15212`). |
+| `--bind ADDRESS` | Address to bind the HTTP port (default `127.0.0.1`, local only). `0.0.0.0` or a specific address prints a warning: use it only behind an HTTPS reverse proxy (see [HTTPS and Reverse Proxy](#https-and-reverse-proxy)). |
+| `--public-url URL` | Explicit `PUBLIC_BASE_URL` for generated links and Secure cookies, e.g. `https://rivulet.example.com`. |
+| `--version X.Y.Z` | Image version to deploy (default `1.0.1`, image `ghcr.io/taminum/rivulet-bin:X.Y.Z`). `--version` without a value prints the installer version. |
+| `--non-interactive` | Do not ask questions; use flags/defaults (a random PostgreSQL password is generated). |
+| `--password-stdin` | Read the PostgreSQL password from the first line of stdin (empty input generates a random password; implies `--non-interactive`). |
+| `--dry-run` | Generate `.env` and `docker-compose.yml` and validate them with `docker compose config` without pulling images or starting containers. |
+| `-h`, `--help` | Show help and exit. |
+
+Generated files:
+
+- **`.env`** (mode `0600`, secrets never printed): `SECRET_SALT`, `POSTGRES_USER=rivulet`, `POSTGRES_PASSWORD`, `DATABASE_URL=postgresql+psycopg://rivulet:<URL-encoded password>@db:5432/rivulet`, `RIVULET_VERSION`, `RIVULET_BIND`, `RIVULET_PORT`, `PUBLIC_BASE_URL`, `FORWARDED_ALLOW_IPS=127.0.0.1`, `ENABLE_API_DOCS=0`, `ENABLE_TITLE_FETCH=1`. Passwords with `@ : # $ % ! & = ? / +`, spaces, quotes, backslashes or backticks are percent-encoded in `DATABASE_URL` and safely quoted for Compose dotenv parsing.
+- **`docker-compose.yml`** (marker `# Generated by Rivulet Bin install.sh`): top-level `name: rivulet-bin`, no fixed `container_name` (so it does not collide with existing containers), `app` with `ghcr.io/taminum/rivulet-bin:${RIVULET_VERSION}`, Uvicorn with `--proxy-headers`, `env_file: .env`, production settings, `${RIVULET_BIND:-127.0.0.1}:${RIVULET_PORT:-15212}:15212`, the `/healthz` healthcheck, `depends_on` on healthy `db` and `restart: unless-stopped`; `db` with `postgres:16-alpine`, `POSTGRES_DB=rivulet`, `POSTGRES_USER`/`POSTGRES_PASSWORD` from `.env`, named volume `postgres_data`, `pg_isready` healthcheck and no published database port.
+
+After `docker compose pull` and `docker compose up -d` the installer waits until both containers are `healthy` and `GET /healthz` returns HTTP 200 (default timeout 180 seconds; override with `RIVULET_INSTALL_TIMEOUT`). Only then does it print the URL (`http://localhost:<port>` or `http://<bind>:<port>`), the installation directory, the version, the account-registration hint and a pointer to this guide. On failure it exits non-zero and prints diagnostics (`docker compose ps`, recent logs) with secrets redacted; generated files and containers are kept for inspection.
+
+Re-running the installer on an existing installation (`.env` plus a `docker-compose.yml` with the marker) changes nothing: it keeps the existing password, `SECRET_SALT`, volume and data, prints how to check status, logs and update the stack, shows the current status/health check and exits 0. A non-empty directory that was not created by the installer is refused with an error and left untouched. The installer never runs `docker compose down -v`, never prunes Docker resources and never touches containers or volumes it did not create.
+
+## Manual Install (Docker Compose)
+
+The project publishes a ready-to-run multi-arch image to GHCR (`ghcr.io/taminum/rivulet-bin:latest`, plus version tags such as `1.0.1`; an OCI index for `linux/amd64` and `linux/arm64`). Manual Docker Compose with `.env.example` is the alternative to the installer and the supported path on Windows and macOS with Docker Desktop (no PowerShell installer is provided). Docker Compose requires a `.env` file:
 
 ```bash
 cp .env.example .env
@@ -64,8 +115,8 @@ docker compose up -d
 
 The stack has two services:
 
-- **`app`** pulls `ghcr.io/taminum/rivulet-bin:latest`, publishes `15212:15212`, reads `.env` via `env_file` and sets `ENVIRONMENT=production`, `ENABLE_API_DOCS=0` (override with `ENABLE_API_DOCS=1`), `ENABLE_TITLE_FETCH=1` and `FORWARDED_ALLOW_IPS` (default `127.0.0.1`) for Uvicorn `--proxy-headers`. If `SECRET_SALT` is empty, Compose refuses to start (`${SECRET_SALT:?}`); if it is a known placeholder such as `change-me-in-production` or `change-me-before-production`, the app fails closed at startup. Its healthcheck probes `http://127.0.0.1:15212/healthz` via Python’s `urllib`.
-- **`db`** runs `postgres:16-alpine` with `POSTGRES_DB=rivulet`, `POSTGRES_USER`/`POSTGRES_PASSWORD` from `.env`, a named `postgres_data` volume and a `pg_isready` healthcheck. `app` waits for it with `depends_on: condition: service_healthy`; both services use `restart: unless-stopped`.
+- **`app`** pulls `ghcr.io/taminum/rivulet-bin:latest` (pin a version tag in `docker-compose.yml` for reproducible deployments), publishes `15212:15212` on all interfaces by default, reads `.env` via `env_file` and sets `ENVIRONMENT=production`, `ENABLE_API_DOCS=0` (override with `ENABLE_API_DOCS=1`), `ENABLE_TITLE_FETCH=1` and `FORWARDED_ALLOW_IPS` (default `127.0.0.1`) for Uvicorn `--proxy-headers`. If `SECRET_SALT` is empty, Compose refuses to start (`${SECRET_SALT:?}`); if it is a known placeholder such as `change-me-in-production` or `change-me-before-production`, the app fails closed at startup. Its healthcheck probes `http://127.0.0.1:15212/healthz` via Python’s `urllib`.
+- **`db`** runs `postgres:16-alpine` with `POSTGRES_DB=rivulet`, `POSTGRES_USER`/`POSTGRES_PASSWORD` from `.env`, a named `postgres_data` volume and a `pg_isready` healthcheck. `app` waits for it with `depends_on: condition: service_healthy`; both services use `restart: unless-stopped`. The database port is not published.
 
 The app image’s entrypoint (`docker-entrypoint.sh`) runs `python -m alembic upgrade head` before Uvicorn starts. Check readiness with:
 
@@ -75,6 +126,51 @@ curl -fsS http://localhost:15212/healthz
 ```
 
 Open [http://localhost:15212](http://localhost:15212). To build the image locally from the checked-out source instead of pulling GHCR, use the dev overlay described under [Docker Compose and Building From Source](#docker-compose-and-building-from-source).
+
+### Windows/macOS with Docker
+
+There is no PowerShell or native Windows installer; the one-command installer is Linux/Bash only. On Windows and macOS with Docker Desktop and Compose v2, use the manual path above from a checkout or copy of `docker-compose.yml` and `.env.example`:
+
+1. Create `.env` from `.env.example`.
+2. Generate `SECRET_SALT` (for example with Python as shown above, or any random 64-hex value), set a unique `POSTGRES_PASSWORD` and update `DATABASE_URL` to match (URL-encode special characters).
+3. Run `docker compose up -d` and open [http://localhost:15212](http://localhost:15212).
+
+Docker Desktop publishes the port on `localhost`; keep the database port unpublished and put HTTPS in front for network access.
+
+## HTTPS and Reverse Proxy
+
+The installer binds to `127.0.0.1` by default, which is safe for local use. For network or public access, keep the app on loopback (or a private interface) and publish it through an HTTPS reverse proxy:
+
+1. Set `PUBLIC_BASE_URL` to the public origin, for example `https://rivulet.example.com` (installer: `--public-url https://rivulet.example.com`). It must contain only scheme and host (optional port), with no path, query, fragment or credentials. Generated absolute links and `Secure` cookies rely on it.
+2. Set `FORWARDED_ALLOW_IPS` to the reverse proxy address or CIDR (default `127.0.0.1` for a proxy on the same host; use the proxy container/network address when the proxy runs in another container). Never use `*` on an untrusted network.
+3. Keep `ENABLE_API_DOCS=0` in production unless you explicitly need `/docs`, `/redoc` and `/openapi.json`.
+4. If you change `.env` for the installer stack, apply it with `docker compose up -d` from the installation directory.
+
+Caddy (automatic HTTPS):
+
+```caddy
+rivulet.example.com {
+    reverse_proxy 127.0.0.1:15212
+}
+```
+
+nginx (TLS certificate paths omitted):
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name rivulet.example.com;
+
+    location / {
+        proxy_pass http://127.0.0.1:15212;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+```
+
+If the reverse proxy runs in another container, attach it to the Compose network and proxy to `app:15212`; set `FORWARDED_ALLOW_IPS` to that network/proxy address. Using `--bind 0.0.0.0` or a specific non-loopback address without TLS exposes credentials and sessions in plaintext: the installer prints a warning for such binds, and the warning points back to this section.
 
 ## Configuration
 
@@ -193,6 +289,28 @@ alembic upgrade head
 
 Docker and Docker Compose run `python -m alembic upgrade head` automatically in `docker-entrypoint.sh` before starting Uvicorn. For local or non-Docker deployments run the command manually before starting the app. If the schema is missing, startup fails with a clear message telling you to run `alembic upgrade head`.
 
+### Upgrading a Docker Compose installation
+
+Back up the database first (see below), then update the image version and recreate the containers:
+
+1. Change the image version:
+   - **Installer-generated stack:** edit `RIVULET_VERSION` in `.env` (for example `1.0.1` → `1.0.2`). Re-running `install.sh` intentionally does not modify an existing installation; update `.env` explicitly.
+   - **Manual stack:** change the `image:` tag in `docker-compose.yml` (for example `ghcr.io/taminum/rivulet-bin:1.0.2`).
+2. Pull the new image and recreate the services:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+The entrypoint runs `alembic upgrade head` before Uvicorn starts, so schema migrations are applied automatically. Verify both services are healthy and the app responds:
+
+```bash
+docker compose ps
+curl -fsS http://localhost:15212/healthz
+```
+
+If anything fails, inspect `docker compose logs --tail=100 app db`, restore the pre-upgrade backup if needed and start the previous image version. Do not downgrade schema migrations without a verified backup.
+
 ### Existing (pre-Alembic) installations
 
 Back up the database first (see below), then run:
@@ -248,6 +366,40 @@ sqlite3 pastebin.db ".backup 'pastebin-backup.db'"
 
 Restore by putting the backup file back in place (or restoring the PostgreSQL dump) and starting the matching application version.
 
+### Data persistence and volume backup
+
+PostgreSQL data lives in the named Docker volume `postgres_data`. With the installer-generated Compose file (top-level `name: rivulet-bin`) Docker creates the volume as `rivulet-bin_postgres_data`; a manual repository checkout uses `<project>_postgres_data` where `<project>` defaults to the checkout directory name. Confirm the exact name with `docker volume ls`.
+
+The volume survives `docker compose stop`, `docker compose down`, container recreation and version upgrades. Never run `docker compose down -v` or `docker volume rm` unless you intentionally want to delete all pastes, accounts and settings. Never publish the database port; the installer does not publish it.
+
+For a consistent backup while the stack is running, use the `pg_dump` command shown above (`docker compose exec -T db sh -c 'pg_dump ...' > rivulet-backup.dump`). For an offline volume snapshot, stop the stack first and copy the volume with a temporary container:
+
+```bash
+docker compose stop app db
+mkdir -p backups
+docker run --rm -v rivulet-bin_postgres_data:/data:ro -v "$PWD/backups:/backup" alpine \
+  tar czf /backup/postgres_data.tgz -C /data .
+docker compose start app db
+```
+
+Replace `rivulet-bin_postgres_data` with the volume name reported by `docker volume ls` if your project name differs. To restore a volume snapshot, stop the stack, extract the archive into a new volume mounted at `/var/lib/postgresql/data` (or restore the `pg_dump` archive into a fresh database) and start the matching application version. Verify the restored data before deleting any backup.
+
+### Stack management
+
+Run these commands from the installation directory (for the installer, `./rivulet-bin` by default):
+
+```bash
+docker compose ps                    # container status and health
+docker compose logs -f app           # follow application logs
+docker compose logs --tail=100 app db
+docker compose stop                  # stop containers, keep containers and data
+docker compose start                 # start stopped containers
+docker compose restart app           # restart the application container
+docker compose down                  # remove containers and network, keep the named volume and data
+```
+
+Never use `docker compose down -v` unless you want to delete the database volume. `docker compose config` resolves secrets from `.env`; do not paste its output into issues or chat. To validate a generated configuration without printing it, use `docker compose config --quiet` (or let `install.sh --dry-run` validate it).
+
 ### Rollback
 
 The recommended rollback is to restore the pre-migration backup and deploy the previous image/version. Alembic downgrades are also available for test/staging use but are destructive:
@@ -293,13 +445,13 @@ Screenshots and `report.json` are written to `test-results/browser/` (override w
 
 ## Docker Compose and Building From Source
 
-Create `.env` from `.env.example` and fill in `SECRET_SALT` and `POSTGRES_PASSWORD` (see Quick Install), then:
+The repository’s `docker-compose.yml` is the manual/development stack: it uses `ghcr.io/taminum/rivulet-bin:latest`, fixed container names (`rivulet-app`, `rivulet-db`) and publishes `15212:15212`. The installer writes its own `docker-compose.yml` with top-level `name: rivulet-bin`, a versioned image and no fixed container names, so it can coexist with the manual stack. To use the repository compose file, create `.env` from `.env.example` and fill in `SECRET_SALT` and `POSTGRES_PASSWORD` (see [Manual Install](#manual-install-docker-compose)), then:
 
 ```bash
 docker compose up -d
 ```
 
-This uses the published multi-arch image from GHCR (`ghcr.io/taminum/rivulet-bin:latest`). The `docker` CI job builds `linux/amd64` and `linux/arm64` and pushes `latest` plus a `sha-<short>` tag on pushes to `main`, and the version tag on `v*` tags; pull requests build without pushing.
+This uses the published multi-arch image from GHCR (`ghcr.io/taminum/rivulet-bin:latest`; version tags such as `1.0.1` are also published). The `docker` CI job builds `linux/amd64` and `linux/arm64` and pushes `latest` plus a `sha-<short>` tag on pushes to `main`, and the version tag on `v*` tags; pull requests build without pushing.
 
 `docker-compose.dev.yml` is a small overlay for local builds: it adds `build: .` (the repository root as build context) and overrides the image to `rivulet-bin:local` while keeping the rest of the stack unchanged. Combine it with the base file:
 
